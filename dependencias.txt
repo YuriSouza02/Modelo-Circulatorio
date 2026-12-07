@@ -2,3 +2,6 @@ numpy
 matplotlib
 pint
 rich
+SALib
+scipy
+numba
