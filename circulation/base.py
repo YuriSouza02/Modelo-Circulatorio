@@ -19,24 +19,61 @@ _HALF_PI = 0.5 * math.pi
 _INV_PI = 1.0 / math.pi
 
 
-def pack_valve_params(Rmin: float, Rmax: float, slope: float = 200.0) -> npt.NDArray[np.float64]:
-    """Empacotar parâmetros da válvula: [ln(Rmin), ln(Rmax/Rmin), -pi/2 * slope]."""
+# ==============================================================================
+# 1. UTILITÁRIOS DE MÓDULO E KERNELS COMPILADOS
+# ==============================================================================
+
+
+def pack_valve_params(
+    Rmin: float, Rmax: float, slope: float = 200.0
+) -> npt.NDArray[np.float64]:
+    """Pré-calcular e empacotar constantes logarítmicas de uma válvula cardíaca.
+
+    Definição:
+        Converte as resistências mínima (aberta) e máxima (fechada) e a inclinação
+        da transição suave no vetor `[ln(Rmin), ln(Rmax / Rmin), -pi/2 * slope]`.
+
+    Utilidade:
+        Evita chamadas repetidas a `math.log` e multiplicações constantes dentro
+        do laço de integração temporal, entregando dados contíguos para o Numba.
+    """
     ln_rmin = math.log(Rmin)
-    return np.array([ln_rmin, math.log(Rmax) - ln_rmin, -_HALF_PI * slope], dtype=np.float64)
+    return np.array(
+        [ln_rmin, math.log(Rmax) - ln_rmin, -_HALF_PI * slope],
+        dtype=np.float64,
+    )
 
 
 @njit(cache=True)
 def valve_flux_nb(
     p1: float, p2: float, ln_rmin: float, delta_ln_r: float, neg_k: float
 ) -> float:
-    """Calcular fluxo valvular Q = (p1 - p2) / R(p1, p2) via exp()."""
+    """Calcular o fluxo sanguíneo instantâneo através de uma válvula unidirecional.
+
+    Definição:
+        Avalia Q = (p1 - p2) / R(p1, p2) usando uma função degrau suave baseada
+        em `atan` para interpolar exponencialmente entre Rmin (p1 > p2) e Rmax (p1 < p2).
+
+    Utilidade:
+        Substitui válvulas ideais descontínuas por uma curva diferenciável em
+        código nativo compilado, prevenindo instabilidades numéricas no RK4/Euler.
+    """
     dp = p1 - p2
     h = math.atan(neg_k * dp) * _INV_PI + 0.5
     return dp * math.exp(-(ln_rmin + delta_ln_r * h))
 
 
 def deep_update(base: dict[str, Any], updates: dict[str, Any]) -> dict[str, Any]:
-    """Mesclar dicionários recursivamente sem mutar o original."""
+    """Mesclar dicionários aninhados de configuração sem mutar o dicionário base.
+
+    Definição:
+        Percorre recursivamente `updates` e sobrescreve apenas as chaves
+        correspondentes em uma cópia profunda de `base`.
+
+    Utilidade:
+        Permite sobrescrever um único parâmetro fisiológico (ex.: `chambers.LV.EA`)
+        ao instanciar um modelo sem apagar os demais valores padrão do sub-dicionário.
+    """
     result = copy.deepcopy(base)
     for key, value in updates.items():
         if isinstance(value, dict) and isinstance(result.get(key), dict):
@@ -46,8 +83,27 @@ def deep_update(base: dict[str, Any], updates: dict[str, Any]) -> dict[str, Any]
     return result
 
 
+# ==============================================================================
+# 2. CLASSE BASE ABSTRATA PARA MODELOS CARDIOVASCULARES 0D
+# ==============================================================================
+
+
 class CirculationModel(ABC):
-    """Classe base abstrata para modelos 0D de circulação cardiovascular."""
+    """Interface base e motor de integração para modelos hemodinâmicos 0D.
+
+    Definição:
+        Gerencia parâmetros, vetor de estados (`y`), derivadas (`dy`), variáveis
+        auxiliares (`var`) e o armazenamento da série temporal da simulação.
+
+    Utilidade:
+        Centraliza toda a infraestrutura numérica (validação, alocação de buffers,
+        despacho Numba/Python e exportação de histórico) para que subclasses
+        precisem implementar apenas as equações diferenciais do sistema.
+    """
+
+    # --------------------------------------------------------------------------
+    # 2.1 Ciclo de Vida e Gerenciamento de Estado
+    # --------------------------------------------------------------------------
 
     def __init__(
         self,
@@ -57,6 +113,16 @@ class CirculationModel(ABC):
         initial_state: dict[str, float] | None = None,
         **kwargs: Any,
     ) -> None:
+        """Inicializar parâmetros fisiológicos, condições iniciais e vetores de trabalho.
+
+        Definição:
+            Carrega `default_parameters()` e `default_initial_conditions()`, aplica
+            eventuais customizações e pré-aloca os arrays `state`, `dy` e `var`.
+
+        Utilidade:
+            Garante que qualquer subclasse inicie com dimensões consistentes e
+            valida imediatamente se chaves passadas em `initial_state` existem.
+        """
         self.verbose = verbose
         self.outdir = Path(outdir)
         self.parameters = deep_update(type(self).default_parameters(), parameters or {})
@@ -74,44 +140,86 @@ class CirculationModel(ABC):
         self.var = np.zeros(self.num_vars, dtype=np.float64)
 
     def reset(self) -> None:
-        """Restaurar o estado para as condições iniciais."""
+        """Restaurar o modelo para a condição inicial original (`t = 0`).
+
+        Definição:
+            Copia `_initial_state` de volta para `self.state` e zera `dy` e `var`.
+
+        Utilidade:
+            Permite reexecutar simulações sequenciais na mesma instância do modelo
+            (ex.: varreduras de parâmetros) sem precisar realocar memória.
+        """
         self.state[:] = list(self._initial_state.values())
         self.dy.fill(0.0)
         self.var.fill(0.0)
 
+    # --------------------------------------------------------------------------
+    # 2.2 Contrato Abstrato (Implementação Obrigatória nas Subclasses)
+    # --------------------------------------------------------------------------
+
     @property
     @abstractmethod
-    def HR(self) -> float: ...
+    def HR(self) -> float:
+        """Frequência cardíaca em Hertz (batimentos por segundo; período RR = 1 / HR)."""
 
     @staticmethod
     @abstractmethod
-    def default_parameters() -> dict[str, Any]: ...
+    def default_parameters() -> dict[str, Any]:
+        """Fornecer o dicionário hierárquico com todos os parâmetros padrão do modelo."""
 
     @staticmethod
     @abstractmethod
-    def default_initial_conditions() -> dict[str, float]: ...
+    def default_initial_conditions() -> dict[str, float]:
+        """Fornecer o mapeamento ordenado `{nome_estado: valor_inicial}` em `t = 0`."""
 
     @staticmethod
     @abstractmethod
-    def var_names() -> list[str]: ...
+    def var_names() -> list[str]:
+        """Listar os nomes das variáveis algébricas auxiliares registradas em `self.var`."""
 
     @abstractmethod
-    def rhs(self, t: float, y: npt.NDArray[np.float64]) -> npt.NDArray[np.float64]: ...
+    def rhs(self, t: float, y: npt.NDArray[np.float64]) -> npt.NDArray[np.float64]:
+        """Avaliar o sistema de EDOs dy/dt = f(t, y) no instante `t`.
+
+        Definição:
+            Recebe o tempo `t` e o vetor de estado `y`, atualiza in-place `self.dy`
+            e `self.var`, e retorna `self.dy`.
+
+        Utilidade:
+            Define a física do sistema cardiovascular para o integrador fallback em Python.
+        """
+
+    # --------------------------------------------------------------------------
+    # 2.3 Metadados e Formatação dos Resultados
+    # --------------------------------------------------------------------------
 
     @property
     def states_names(self) -> list[str]:
+        """Retornar a lista ordenada com os nomes das variáveis de estado."""
         return list(self._initial_state.keys())
 
     @property
     def num_states(self) -> int:
+        """Retornar a dimensão do vetor de estado (número de EDOs acopladas)."""
         return len(self.state)
 
     @property
     def num_vars(self) -> int:
+        """Retornar a quantidade de variáveis auxiliares monitoradas além dos estados."""
         return len(type(self).var_names())
 
     @property
     def history(self) -> dict[str, npt.NDArray[np.float64]]:
+        """Consolidar todos os resultados da última simulação em um único dicionário.
+
+        Definição:
+            Mapeia cada nome de estado, cada variável auxiliar e a chave `"time"`
+            para suas respectivas séries temporais 1D em NumPy.
+
+        Utilidade:
+            Oferece acesso direto por nome (ex.: `history["V_LV"]`, `history["p_LV"]`)
+            para plotagem, pós-processamento e cálculo de métricas fisiológicas.
+        """
         out: dict[str, npt.NDArray[np.float64]] = {
             name: self.results_state[i] for i, name in enumerate(self.states_names)
         }
@@ -119,6 +227,10 @@ class CirculationModel(ABC):
             out[name] = self.results_var[i]
         out["time"] = self.times_eval
         return out
+
+    # --------------------------------------------------------------------------
+    # 2.4 Motor de Integração Temporal
+    # --------------------------------------------------------------------------
 
     def solve(
         self,
@@ -130,6 +242,17 @@ class CirculationModel(ABC):
         reset_state: bool = False,
         **kwargs: Any,
     ) -> dict[str, npt.NDArray[np.float64]]:
+        """Executar a simulação temporal por `num_beats` ciclos cardíacos.
+
+        Definição:
+            Valida os parâmetros numéricos, pré-aloca os buffers de saída conforme
+            `dt_eval`, despacha a integração para o kernel Numba (se disponível) ou
+            para `_solve_python`, e transpõe os resultados para memória contígua.
+
+        Utilidade:
+            Ponto de entrada principal para rodar o modelo; desacopla o passo de
+            integração numérica (`dt`) da resolução de armazenamento (`dt_eval`).
+        """
         if not num_beats or num_beats <= 0:
             raise ValueError("num_beats precisa ser um inteiro positivo.")
         if dt <= 0.0:
@@ -180,13 +303,31 @@ class CirculationModel(ABC):
 
         self.results_state = np.ascontiguousarray(self._buf_state.T)
         self.results_var = np.ascontiguousarray(self._buf_var.T)
-        logger.info("Modelo resolvido (%s | %s) em %.4f s", method.upper(), backend, time.perf_counter() - t0)
+        logger.info(
+            "Modelo resolvido (%s | %s) em %.4f s",
+            method.upper(),
+            backend,
+            time.perf_counter() - t0,
+        )
         return self.history
 
     def _solve_python(
-        self, total_steps: int, dt: float, every_n: int, method: Literal["rk4", "euler"]
+        self,
+        total_steps: int,
+        dt: float,
+        every_n: int,
+        method: Literal["rk4", "euler"],
     ) -> None:
-        """Fallback em Python puro reutilizando self.rhs."""
+        """Executar o laço de integração temporal (RK4 ou Euler) em Python puro.
+
+        Definição:
+            Avança `self.state` passo a passo usando `self.rhs` e grava estados e
+            variáveis auxiliares nos buffers a cada `every_n` passos.
+
+        Utilidade:
+            Garante portabilidade e facilita depuração passo a passo quando o Numba
+            está desativado (`use_numba=False`) ou não instalado no ambiente.
+        """
         half_dt, dt_6 = 0.5 * dt, dt / 6.0
         idx = 1
 

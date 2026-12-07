@@ -17,7 +17,7 @@ from SALib.sample import sobol as sobol_sample
 from scipy.optimize import differential_evolution, least_squares
 
 # ==============================================================================
-# CONFIGURAÇÕES PRINCIPAIS
+# 1. PAINEL DE REGÊNCIA GERAL (PACIENTE, SIMULAÇÃO E SAÍDAS)
 # ==============================================================================
 ROOT = Path(__file__).resolve().parent
 if str(ROOT) not in sys.path:
@@ -31,27 +31,92 @@ from codigo.solver import (
     integrar_completo_rk4,
 )
 
+# --- 1.1 Identificação do Paciente e Diretórios ---
+PID = "A"  # ID do arquivo data/paciente_<PID>.json
 DATA_DIR = ROOT / "data"
 GRAF_DIR = ROOT / "graficos"
 RES_DIR = ROOT / "resultados"
-
-PID = "A"  # ID do paciente em data/paciente_<PID>.json
 PACIENTE_PATH = DATA_DIR / f"paciente_{PID}.json"
 
-NUM_BEATS = 10
-DT = 0.001
-VAR_SOBOL = 0.10  # Perturbação de +-10% em torno dos parâmetros ajustados
-N_SOBOL = 256     # Total de simulações = N_SOBOL * (D_ativo + 2)
-SEED = 42
+# --- 1.2 Parâmetros Numéricos da Simulação ---
+NUM_BEATS = 10   # Número de ciclos cardíacos simulados para atingir regime estacionário
+DT = 0.001       # Passo de integração RK4 [s]
+SEED = 42        # Semente para reprodutibilidade (DE e amostragem Sobol)
+
+# --- 1.3 Configuração de Relatórios e Gráficos ---
+DPI_GRAFICOS = 300
+TOP_N_SOBOL = 10  # Quantidade de parâmetros exibidos no ranking do terminal
 
 
 # ==============================================================================
-# 1. MAPEAMENTO DOS 44 PARÂMETROS E CONDIÇÕES INICIAIS
+# 2. PAINEL DE OTIMIZAÇÃO E ANÁLISE DE SENSIBILIDADE
+# ==============================================================================
+
+# --- 2.1 Parâmetros Fisiológicos Ativos na Calibração ---
+# Formato: ("caminho.do.parametro", fator_minimo_sobre_padrao, fator_maximo_sobre_padrao)
+PARAMETROS_ATIVOS: list[tuple[str, float, float]] = [
+    # Ventrículo Esquerdo (LV)
+    ("chambers.LV.EA", 0.25, 1.50),
+    ("chambers.LV.EB", 0.30, 2.50),
+    ("chambers.LV.TC", 0.60, 1.40),
+    ("chambers.LV.TR", 0.60, 1.40),
+    ("chambers.LV.V0", 0.50, 2.20),
+    # Átrio Esquerdo (LA)
+    ("chambers.LA.EA", 0.40, 2.00),
+    ("chambers.LA.EB", 0.40, 2.00),
+    ("chambers.LA.V0", 0.50, 2.00),
+    # Ventrículo Direito (RV)
+    ("chambers.RV.EA", 0.50, 1.80),
+    ("chambers.RV.V0", 0.50, 1.80),
+    # Circulação Sistêmica (SYS)
+    ("circulation.SYS.R_AR", 0.50, 1.80),
+    ("circulation.SYS.C_AR", 0.50, 1.80),
+    ("circulation.SYS.R_VEN", 0.50, 1.80),
+    ("circulation.SYS.C_VEN", 0.50, 1.80),
+]
+
+# --- 2.2 Variáveis Auxiliares de Alinhamento e Escala ---
+T_SHIFT_BOUNDS = (0.0, 1.0)         # Limites de fase na busca global [fração do ciclo RR]
+T_SHIFT_BOUNDS_TRF = (-0.5, 1.5)    # Folga periódica no refinamento local (evita travar em 0 ou 1)
+T_SHIFT_INICIAL = 0.15              # Chute inicial de deslocamento de fase
+
+VOL_SCALE_BOUNDS = (0.75, 1.45)     # Limites do fator multiplicativo sobre as condições iniciais
+VOL_SCALE_INICIAL = 1.15            # Chute inicial da escala volêmica
+
+# --- 2.3 Hiperparâmetros da Otimização Global (Evolução Diferencial) ---
+CONFIG_DE: dict[str, Any] = {
+    "strategy": "currenttobest1bin",
+    "maxiter": 80,
+    "popsize": 10,
+    "tol": 1e-4,
+    "updating": "deferred",
+    "vectorized": True,
+    "polish": False,
+    "disp": True,
+}
+
+# --- 2.4 Hiperparâmetros do Refinamento Local (Trust Region Reflective) ---
+CONFIG_TRF: dict[str, Any] = {
+    "method": "trf",
+    "x_scale": "jac",
+    "ftol": 1e-6,
+    "xtol": 1e-6,
+    "max_nfev": 150,
+}
+
+# --- 2.5 Configuração da Análise de Sensibilidade Global (Sobol) ---
+VAR_SOBOL = 0.10             # Perturbação relativa (+-10%) em torno do ponto calibrado
+N_SOBOL = 256                # Amostras base (total de simulações = N_SOBOL * (D_ativo + 2))
+SOBOL_SEGUNDA_ORDEM = False  # True calcula índices S2 (aumenta o custo computacional)
+
+
+# ==============================================================================
+# 3. ESTRUTURA DOS 44 PARÂMETROS E RECONSTRUÇÃO DE VETORES
 # ==============================================================================
 
 
 def param_structure() -> tuple[list[str], np.ndarray, np.ndarray]:
-    """Extrair nomes, valores padrão dos 44 parâmetros e vetor de estados iniciais."""
+    """Extrair nomes, valores padrão dos 44 parâmetros e vetor de condições iniciais."""
     p = MeuModeloCardiovascular.default_parameters()
     grupos = [
         ("chambers", ("LA", "LV", "RA", "RV"), ("EA", "EB", "TC", "TR", "tC", "V0")),
@@ -75,54 +140,37 @@ def param_structure() -> tuple[list[str], np.ndarray, np.ndarray]:
 
 NAMES, VALS_DEFAULT, IC_DEFAULT_VEC = param_structure()
 NAME_TO_IDX = {name: i for i, name in enumerate(NAMES)}
-
-# Subconjunto de parâmetros ajustados na calibração (fator mínimo e máximo)
-PARAMETROS_ATIVOS = [
-    ("chambers.LV.EA", 0.25, 1.50),
-    ("chambers.LV.EB", 0.30, 2.50),
-    ("chambers.LV.TC", 0.60, 1.40),
-    ("chambers.LV.TR", 0.60, 1.40),
-    ("chambers.LV.V0", 0.50, 2.20),
-    ("chambers.LA.EA", 0.40, 2.00),
-    ("chambers.LA.EB", 0.40, 2.00),
-    ("chambers.LA.V0", 0.50, 2.00),
-    ("chambers.RV.EA", 0.50, 1.80),
-    ("chambers.RV.V0", 0.50, 1.80),
-    ("circulation.SYS.R_AR", 0.50, 1.80),
-    ("circulation.SYS.C_AR", 0.50, 1.80),
-    ("circulation.SYS.R_VEN", 0.50, 1.80),
-    ("circulation.SYS.C_VEN", 0.50, 1.80),
-]
 IDX_ATIVOS = np.array([NAME_TO_IDX[nome] for nome, _, _ in PARAMETROS_ATIVOS], dtype=np.int64)
 
 
 def montar_vetor_completo(x_otim: np.ndarray) -> tuple[np.ndarray, float, float]:
-    """Reconstruir os 44 parâmetros + t_shift + vol_scale a partir do vetor reduzido."""
+    """Reconstruir os 44 parâmetros + t_shift + vol_scale a partir do vetor otimizado."""
     x_full = VALS_DEFAULT.copy()
     x_full[IDX_ATIVOS] = x_otim[:-2]
     return x_full, float(x_otim[-2]), float(x_otim[-1])
 
 
 # ==============================================================================
-# 2. AJUSTE DA CURVA V_LV AOS DADOS DO PACIENTE
+# 4. CALIBRAÇÃO DO MODELO AOS DADOS CLÍNICOS (DE + TRF)
 # ==============================================================================
 
 
 def calibrar_paciente(
     tp: np.ndarray, vp: np.ndarray, hr: float
 ) -> tuple[np.ndarray, float, float, float, float]:
-    """Ajustar V_LV do modelo à curva do paciente via Evolução Diferencial + TRF."""
+    """Ajustar a curva V_LV do modelo ao paciente via Evolução Diferencial e TRF."""
     bounds = [
         (VALS_DEFAULT[NAME_TO_IDX[nome]] * f_min, VALS_DEFAULT[NAME_TO_IDX[nome]] * f_max)
         for nome, f_min, f_max in PARAMETROS_ATIVOS
-    ] + [(0.0, 1.0), (0.75, 1.45)]
+    ] + [T_SHIFT_BOUNDS, VOL_SCALE_BOUNDS]
 
     x0 = np.array(
-        [VALS_DEFAULT[NAME_TO_IDX[nome]] for nome, _, _ in PARAMETROS_ATIVOS] + [0.15, 1.15],
+        [VALS_DEFAULT[NAME_TO_IDX[nome]] for nome, _, _ in PARAMETROS_ATIVOS]
+        + [T_SHIFT_INICIAL, VOL_SCALE_INICIAL],
         dtype=np.float64,
     )
 
-    # Aquecimento JIT
+    # Aquecimento do compilador JIT antes de iniciar a cronometragem
     avaliar_lote_de_rk4(
         x0[:, None], VALS_DEFAULT, IDX_ATIVOS, IC_DEFAULT_VEC, tp, vp, hr, NUM_BEATS, DT
     )
@@ -136,15 +184,8 @@ def calibrar_paciente(
         ),
         bounds=bounds,
         x0=x0,
-        strategy="currenttobest1bin",
-        maxiter=80,
-        popsize=10,
-        tol=1e-4,
-        updating="deferred",
-        vectorized=True,
-        polish=False,
         seed=SEED,
-        disp=True,
+        **CONFIG_DE,
     )
     print(f"DE concluída em {time.perf_counter() - t0:.2f}s | Erro L2 = {res_de.fun:.4f}")
 
@@ -160,21 +201,17 @@ def calibrar_paciente(
 
     lb = np.array([b[0] for b in bounds], dtype=np.float64)
     ub = np.array([b[1] for b in bounds], dtype=np.float64)
-    lb[-2], ub[-2] = -0.5, 1.5  # Evita travamento periódico de t_shift em 0 ou 1
+    lb[-2], ub[-2] = T_SHIFT_BOUNDS_TRF
 
     res_lsq = least_squares(
         residuos_local,
         x0=res_de.x,
         bounds=(lb, ub),
-        method="trf",
-        x_scale="jac",
-        ftol=1e-6,
-        xtol=1e-6,
-        max_nfev=150,
+        **CONFIG_TRF,
     )
 
     x_best = (res_lsq.x if np.linalg.norm(res_lsq.fun) < res_de.fun else res_de.x).copy()
-    x_best[-2] %= 1.0
+    x_best[-2] %= 1.0  # Normaliza t_shift de volta ao intervalo [0, 1)
 
     x_opt_full, t_shift_opt, vol_scale_opt = montar_vetor_completo(x_best)
     erro_opt = float(np.linalg.norm(residuos_local(x_best)))
@@ -187,7 +224,7 @@ def calibrar_paciente(
 
 
 # ==============================================================================
-# 3. ANÁLISE DE SENSIBILIDADE DE SOBOL SOBRE O ERRO
+# 5. ANÁLISE DE SENSIBILIDADE GLOBAL DE SOBOL
 # ==============================================================================
 
 
@@ -199,7 +236,7 @@ def executar_sobol(
     t_shift_opt: float,
     vol_scale_opt: float,
 ) -> tuple[list[str], dict[str, Any]]:
-    """Quantificar a influência de cada variável sobre o erro L2 (V_LV vs paciente)."""
+    """Quantificar a influência de cada variável não nula sobre o erro L2."""
     print(f"\n3. Análise de Sobol (+-{VAR_SOBOL * 100:.0f}%, N={N_SOBOL}) sobre o erro...")
 
     idx_sobol = np.where(x_opt_full > 0.0)[0]
@@ -212,7 +249,9 @@ def executar_sobol(
         "bounds": np.column_stack([x_base * (1.0 - VAR_SOBOL), x_base * (1.0 + VAR_SOBOL)]).tolist(),
     }
 
-    amostras = sobol_sample.sample(problem, N_SOBOL, calc_second_order=False, seed=SEED)
+    amostras = sobol_sample.sample(
+        problem, N_SOBOL, calc_second_order=SOBOL_SEGUNDA_ORDEM, seed=SEED
+    )
     param_values = np.tile(x_opt_full, (amostras.shape[0], 1))
     param_values[:, idx_sobol] = amostras
 
@@ -230,19 +269,21 @@ def executar_sobol(
     if n_nans > 0:
         Y = np.where(np.isnan(Y), np.nanmedian(Y), Y)
 
-    Si = sobol_analyze.analyze(problem, Y, print_to_console=False, calc_second_order=False, seed=SEED)
+    Si = sobol_analyze.analyze(
+        problem, Y, print_to_console=False, calc_second_order=SOBOL_SEGUNDA_ORDEM, seed=SEED
+    )
     return nomes_sobol, Si
 
 
 # ==============================================================================
-# 4. GRÁFICOS E EXPORTAÇÃO
+# 6. VISUALIZAÇÃO E EXPORTAÇÃO DE RESULTADOS
 # ==============================================================================
 
 
 def _salvar_fig(fig: plt.Figure, nome: str) -> Path:
     caminho = GRAF_DIR / nome
     fig.tight_layout()
-    fig.savefig(caminho, dpi=300, bbox_inches="tight")
+    fig.savefig(caminho, dpi=DPI_GRAFICOS, bbox_inches="tight")
     plt.close(fig)
     return caminho
 
@@ -324,7 +365,7 @@ def salvar_resultados(
 
 
 # ==============================================================================
-# 5. EXECUÇÃO PRINCIPAL
+# 7. ORQUESTRAÇÃO PRINCIPAL DO PIPELINE
 # ==============================================================================
 
 
@@ -340,28 +381,28 @@ def main() -> None:
     print(f"=== AJUSTE DE CURVA E ANÁLISE DE SENSIBILIDADE - PACIENTE {PID} ===")
     print(f"HR: {hr:.3f} Hz ({hr * 60:.1f} bpm) | Pontos clínicos: {len(tp)}")
 
-    # 1. Ajustar curva V_LV ao paciente
+    # 1. Calibrar modelo ao paciente
     x_opt_full, t_shift_opt, vol_scale_opt, erro_opt, rmse_opt = calibrar_paciente(tp, vp, hr)
 
-    # 2. Gerar gráfico do ajuste
+    # 2. Gerar gráfico da curva ajustada
     t_opt, V_opt = integrar_completo_rk4(IC_DEFAULT_VEC * vol_scale_opt, x_opt_full, hr, NUM_BEATS, DT)
     arq_ajuste = plot_ajuste(tp, vp, t_opt, V_opt, hr, t_shift_opt, erro_opt, rmse_opt, PID)
 
-    # 3. Calcular sensibilidade de Sobol sobre o erro
+    # 3. Executar análise de sensibilidade de Sobol
     nomes_sobol, Si = executar_sobol(x_opt_full, tp, vp, hr, t_shift_opt, vol_scale_opt)
 
-    # 4. Exibir ranking das variáveis mais influentes no terminal
+    # 4. Exibir ranking no terminal
     ordem = np.argsort(Si["ST"])[::-1]
-    print("\n=== TOP 10 VARIÁVEIS COM MAIOR INFLUÊNCIA SOBRE O ERRO (V_LV vs PACIENTE) ===")
+    print(f"\n=== TOP {TOP_N_SOBOL} VARIÁVEIS COM MAIOR INFLUÊNCIA SOBRE O ERRO (V_LV vs PACIENTE) ===")
     print(f"{'Pos':<4} {'Parâmetro':<28} {'S1 (Direto)':>12} {'ST (Total)':>12}")
     print("-" * 60)
-    for pos, idx in enumerate(ordem[:10], start=1):
+    for pos, idx in enumerate(ordem[:TOP_N_SOBOL], start=1):
         print(
             f"{pos:<4} {nomes_sobol[idx]:<28} "
             f"{Si['S1'][idx]:>12.4f} {Si['ST'][idx]:>12.4f}"
         )
 
-    # 5. Salvar gráficos e tabelas completas
+    # 5. Exportar gráficos de Sobol, parâmetros calibrados (.json) e tabela (.csv)
     for chave, rotulo in [
         ("S1", "S1 (Efeito Principal ± IC 95%)"),
         ("ST", "ST (Efeito Total ± IC 95%)"),
@@ -375,7 +416,7 @@ def main() -> None:
         PID, hr, x_opt_full, t_shift_opt, vol_scale_opt, erro_opt, rmse_opt, nomes_sobol, Si
     )
 
-    print(f"\nArquivos gerados:")
+    print("\nArquivos gerados:")
     print(f"  - Gráfico do ajuste: {arq_ajuste}")
     print(f"  - Parâmetros ótimos: {arq_json}")
     print(f"  - Ranking completo:  {arq_csv}")
