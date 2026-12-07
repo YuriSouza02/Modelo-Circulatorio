@@ -1,291 +1,215 @@
 from __future__ import annotations
 
+import copy
 import logging
+import math
 import time
 from abc import ABC, abstractmethod
 from pathlib import Path
-from typing import Any, Callable
+from typing import Any, Literal
 
 import numpy as np
 import numpy.typing as npt
 
-from . import time_varying_elastance
+from .time_varying_elastance import HAS_NUMBA, njit
 
 logger = logging.getLogger(__name__)
 
-
-# ==============================================================================
-# FUNÇÕES AUXILIARES DO MÓDULO
-# ==============================================================================
+_HALF_PI = 0.5 * math.pi
+_INV_PI = 1.0 / math.pi
 
 
-def smooth_heavyside(x: float) -> float:
-    """
-    Propósito: Calcular uma aproximação suave e diferenciável da função degrau
-    de Heaviside (transição contínua de 0 para 1 em torno de x = 0), usada na
-    abertura e no fechamento suave das válvulas cardíacas.
-    """
-    return np.arctan(np.pi / 2 * x * 200) / np.pi + 0.5
+def pack_valve_params(Rmin: float, Rmax: float, slope: float = 200.0) -> npt.NDArray[np.float64]:
+    """Empacotar parâmetros da válvula: [ln(Rmin), ln(Rmax/Rmin), -pi/2 * slope]."""
+    ln_rmin = math.log(Rmin)
+    return np.array([ln_rmin, math.log(Rmax) - ln_rmin, -_HALF_PI * slope], dtype=np.float64)
 
 
-def deep_update(d: dict, u: dict) -> dict:
-    """
-    Propósito: Mesclar recursivamente um dicionário de configurações (`u`)
-    sobre um dicionário base (`d`), preservando subchaves não sobrescritas.
-    """
-    for k, v in u.items():
-        if isinstance(v, dict):
-            d[k] = deep_update(d.get(k, {}), v)
+@njit(cache=True)
+def valve_flux_nb(
+    p1: float, p2: float, ln_rmin: float, delta_ln_r: float, neg_k: float
+) -> float:
+    """Calcular fluxo valvular Q = (p1 - p2) / R(p1, p2) via exp()."""
+    dp = p1 - p2
+    h = math.atan(neg_k * dp) * _INV_PI + 0.5
+    return dp * math.exp(-(ln_rmin + delta_ln_r * h))
+
+
+def deep_update(base: dict[str, Any], updates: dict[str, Any]) -> dict[str, Any]:
+    """Mesclar dicionários recursivamente sem mutar o original."""
+    result = copy.deepcopy(base)
+    for key, value in updates.items():
+        if isinstance(value, dict) and isinstance(result.get(key), dict):
+            result[key] = deep_update(result[key], value)
         else:
-            d[k] = v
-    return d
-
-
-# ==============================================================================
-# CLASSE BASE ABSTRATA DO MODELO CARDIOVASCULAR
-# ==============================================================================
+            result[key] = copy.deepcopy(value)
+    return result
 
 
 class CirculationModel(ABC):
     """Classe base abstrata para modelos 0D de circulação cardiovascular."""
 
-    # --------------------------------------------------------------------------
-    # 1. INICIALIZAÇÃO E ALOCAÇÃO DE MEMÓRIA
-    # --------------------------------------------------------------------------
-
     def __init__(
         self,
         parameters: dict[str, Any] | None = None,
-        outdir: Path = Path("results"),
+        outdir: str | Path = Path("results"),
         verbose: bool = False,
         initial_state: dict[str, float] | None = None,
-        **kwargs,
-    ):
-        """
-        Propósito: Inicializar o modelo mesclando parâmetros e condições iniciais
-        padrão com eventuais customizações do usuário, além de alocar os vetores
-        de estado e derivadas usados na integração.
-        """
-        self.parameters = type(self).default_parameters()
-        if parameters is not None:
-            self.parameters = deep_update(self.parameters, parameters)
+        **kwargs: Any,
+    ) -> None:
+        self.verbose = verbose
+        self.outdir = Path(outdir)
+        self.parameters = deep_update(type(self).default_parameters(), parameters or {})
 
-        self._initial_state = type(self).default_initial_conditions()
-        if initial_state is not None:
-            self._initial_state.update(initial_state)
+        base_init = type(self).default_initial_conditions()
+        if initial_state:
+            invalid = set(initial_state) - set(base_init)
+            if invalid:
+                raise KeyError(f"Estados iniciais desconhecidos: {sorted(invalid)}.")
+            base_init.update(initial_state)
 
-        self.state = np.array(list(self._initial_state.values()), dtype=np.float64)
-        self.state_old = np.copy(self.state)
+        self._initial_state = base_init
+        self.state = np.array(list(base_init.values()), dtype=np.float64)
         self.dy = np.zeros_like(self.state)
-        self.outdir = outdir
-
-    def _initialize(self) -> None:
-        """
-        Propósito: Alocar os vetores de trabalho das variáveis auxiliares
-        (`var` e `var_old`) após a subclasse concluir sua configuração.
-        """
         self.var = np.zeros(self.num_vars, dtype=np.float64)
-        self.var_old = np.copy(self.var)
 
-    # --------------------------------------------------------------------------
-    # 2. CONTRATO ABSTRATO (MÉTODOS OBRIGATÓRIOS NAS SUBCLASSES)
-    # --------------------------------------------------------------------------
+    def reset(self) -> None:
+        """Restaurar o estado para as condições iniciais."""
+        self.state[:] = list(self._initial_state.values())
+        self.dy.fill(0.0)
+        self.var.fill(0.0)
 
     @property
     @abstractmethod
-    def HR(self) -> float:
-        """
-        Propósito: Retornar a frequência cardíaca (Heart Rate, em Hz) do modelo.
-        """
-        ...
+    def HR(self) -> float: ...
 
     @staticmethod
     @abstractmethod
-    def default_parameters() -> dict[str, Any]:
-        """
-        Propósito: Fornecer o dicionário de parâmetros fisiológicos e estruturais
-        padrão da subclasse.
-        """
-        ...
+    def default_parameters() -> dict[str, Any]: ...
 
     @staticmethod
     @abstractmethod
-    def default_initial_conditions() -> dict[str, float]:
-        """
-        Propósito: Fornecer os valores iniciais padrão das variáveis de estado
-        em t = 0.
-        """
-        ...
+    def default_initial_conditions() -> dict[str, float]: ...
 
     @staticmethod
     @abstractmethod
-    def var_names() -> list[str]:
-        """
-        Propósito: Declarar os nomes das variáveis auxiliares calculadas e
-        registradas durante a integração.
-        """
-        return []
+    def var_names() -> list[str]: ...
 
     @abstractmethod
-    def rhs(self, t: float, y: npt.NDArray) -> npt.NDArray:
-        """
-        Propósito: Avaliar o lado direito do sistema de EDOs (dy/dt = f(t, y))
-        para o instante `t` e estado `y`.
-        """
-        ...
-
-    # --------------------------------------------------------------------------
-    # 3. PROPRIEDADES E METADADOS DO MODELO
-    # --------------------------------------------------------------------------
+    def rhs(self, t: float, y: npt.NDArray[np.float64]) -> npt.NDArray[np.float64]: ...
 
     @property
     def states_names(self) -> list[str]:
-        """
-        Propósito: Retornar a lista ordenada com os nomes das variáveis de estado.
-        """
         return list(self._initial_state.keys())
 
     @property
     def num_states(self) -> int:
-        """
-        Propósito: Retornar a quantidade total de variáveis de estado (dimensão de `y`).
-        """
         return len(self.state)
 
     @property
     def num_vars(self) -> int:
-        """
-        Propósito: Retornar a quantidade total de variáveis auxiliares registradas.
-        """
         return len(type(self).var_names())
 
     @property
-    def history(self) -> dict[str, np.ndarray]:
-        """
-        Propósito: Consolidar e retornar um dicionário mapeando cada nome de
-        estado, variável auxiliar e o vetor `"time"` para suas séries temporais.
-        """
-        history = {
-            name: self.results_state[i, :]
-            for i, name in enumerate(self.states_names)
+    def history(self) -> dict[str, npt.NDArray[np.float64]]:
+        out: dict[str, npt.NDArray[np.float64]] = {
+            name: self.results_state[i] for i, name in enumerate(self.states_names)
         }
         for i, name in enumerate(type(self).var_names()):
-            history[name] = self.results_var[i, :]
-        history["time"] = self.times_eval
-        return history
-
-    # --------------------------------------------------------------------------
-    # 4. COMPONENTES FISIOLÓGICOS E GRADE TEMPORAL
-    # --------------------------------------------------------------------------
-
-    def time_varying_elastance(self, EA, EB, tC, TC, TR, **kwargs):
-        """
-        Propósito: Construir a função de elastância variante no tempo E(t) de
-        uma câmara cardíaca segundo o modelo de Blanco, ajustada ao período RR.
-        """
-        return time_varying_elastance.blanco_ventricle(
-            EA=EA, EB=EB, tC=tC, TC=TC, TR=TR, RR=1 / self.HR
-        )
-
-    def _R(self, Rmin: float, Rmax: float) -> Callable[[float, float], float]:
-        """
-        Propósito: Gerar uma função de resistência valvular dinâmica que varia
-        suavemente entre `Rmin` (válvula aberta) e `Rmax` (válvula fechada)
-        conforme o gradiente de pressão.
-        """
-        log_Rmin = np.log10(Rmin)
-        delta_log_R = np.log10(Rmax) - log_Rmin
-        return lambda w, v: 10.0 ** (log_Rmin + delta_log_R * smooth_heavyside(v - w))
-
-    def flux_through_valve(
-        self, p1: float, p2: float, R: Callable[[float, float], float]
-    ) -> float:
-        """
-        Propósito: Calcular o fluxo sanguíneo através de uma válvula pela lei
-        de Ohm hidráulica: Q = (p1 - p2) / R(p1, p2).
-        """
-        return (p1 - p2) / R(p1, p2)
-
-    def times_n_beats(self, dt: float, n: int = 1) -> np.ndarray:
-        """
-        Propósito: Gerar o vetor de instantes de tempo com passo `dt` cobrindo
-        `n` ciclos cardíacos completos (duração total n / HR).
-        """
-        return np.arange(0, n / self.HR, dt)
-
-    # --------------------------------------------------------------------------
-    # 5. INTEGRAÇÃO NUMÉRICA E ARMAZENAMENTO DE RESULTADOS
-    # --------------------------------------------------------------------------
-
-    def initialize_results(self) -> None:
-        """
-        Propósito: Pré-alocar as matrizes de histórico (`results_state` e
-        `results_var`) e registrar a condição inicial em t = 0.
-        """
-        n_pontos = len(self.times_eval)
-        self.results_state = np.zeros((self.num_states, n_pontos))
-        self.results_state[:, 0] = self.state
-
-        # Avalia o sistema em t = 0 para preencher o valor inicial de self.var
-        self.rhs(0.0, self.state)
-
-        self.results_var = np.zeros((self.num_vars, n_pontos))
-        self.results_var[:, 0] = self.var
-        self._index = 1
-
-    def store(self) -> None:
-        """
-        Propósito: Gravar o vetor de estado e as variáveis auxiliares da iteração
-        atual na próxima coluna das matrizes de resultado.
-        """
-        try:
-            self.results_state[:, self._index] = self.state[:]
-            self.results_var[:, self._index] = self.var[:]
-        except IndexError:
-            pass
-        finally:
-            self._index += 1
+            out[name] = self.results_var[i]
+        out["time"] = self.times_eval
+        return out
 
     def solve(
         self,
         num_beats: int | None = None,
         dt: float = 1e-4,
         dt_eval: float | None = None,
-        **kwargs,
-    ) -> dict[str, np.ndarray]:
-        """
-        Propósito: Integrar o sistema de EDOs pelo método de Euler explícito ao
-        longo de `num_beats` batimentos, amostrando a cada `dt_eval` e retornando
-        o histórico completo da simulação.
-        """
-        if num_beats is None:
-            raise ValueError("num_beats precisa ser especificado.")
+        method: Literal["rk4", "euler"] = "rk4",
+        use_numba: bool = True,
+        reset_state: bool = False,
+        **kwargs: Any,
+    ) -> dict[str, npt.NDArray[np.float64]]:
+        if not num_beats or num_beats <= 0:
+            raise ValueError("num_beats precisa ser um inteiro positivo.")
+        if dt <= 0.0:
+            raise ValueError("dt precisa ser estritamente positivo.")
+        if method not in ("rk4", "euler"):
+            raise ValueError(f"Método inválido: {method!r}. Use 'rk4' ou 'euler'.")
 
-        if dt_eval is None:
+        if dt_eval is None or dt_eval < dt:
+            if dt_eval is not None and dt_eval < dt:
+                logger.warning("dt_eval (%g) < dt (%g); ajustando dt_eval = dt.", dt_eval, dt)
             dt_eval = dt
-        output_every_n_steps = max(1, int(np.round(dt_eval / dt)))
 
-        times_one_beat = self.times_n_beats(dt, n=1)
-        duracao_total = (times_one_beat[-1] + dt) * num_beats
-        amostras_por_batimento = len(range(0, len(times_one_beat), output_every_n_steps))
-        total_amostras = amostras_por_batimento * num_beats + 1
+        if reset_state:
+            self.reset()
 
-        self.times_eval = np.linspace(0, duracao_total, total_amostras)
-        self.initialize_results()
+        every_n = max(1, int(round(dt_eval / dt)))
+        total_steps = int(round((1.0 / self.HR) / dt)) * num_beats
+        total_samples = (total_steps // every_n) + 1
 
-        time_start = time.time()
+        self.times_eval = np.empty(total_samples, dtype=np.float64)
+        self._buf_state = np.empty((total_samples, self.num_states), dtype=np.float64)
+        self._buf_var = np.empty((total_samples, self.num_vars), dtype=np.float64)
 
-        for _ in range(num_beats):
-            for i, t in enumerate(times_one_beat):
-                self.state_old[:] = self.state
+        self.rhs(0.0, self.state)
+        self.times_eval[0] = 0.0
+        self._buf_state[0] = self.state
+        self._buf_var[0] = self.var
 
-                dy = self.rhs(t, self.state)
-                self.state += dt * dy
+        t0 = time.perf_counter()
+        solve_nb = getattr(self, "_solve_numba", None)
 
-                if i % output_every_n_steps == 0:
-                    self.store()
+        if use_numba and HAS_NUMBA and solve_nb is not None:
+            backend = "Numba"
+            self._index = solve_nb(
+                total_steps=total_steps,
+                dt=dt,
+                output_every_n_steps=every_n,
+                method=method,
+                times_eval=self.times_eval,
+                buf_state=self._buf_state,
+                buf_var=self._buf_var,
+            )
+        else:
+            if use_numba and not HAS_NUMBA:
+                logger.warning("Numba indisponível; usando fallback em Python.")
+            backend = "Python"
+            self._solve_python(total_steps, dt, every_n, method)
 
-        duration = time.time() - time_start
-        logger.info(f"Modelo resolvido em {duration:.2f} s")
-
+        self.results_state = np.ascontiguousarray(self._buf_state.T)
+        self.results_var = np.ascontiguousarray(self._buf_var.T)
+        logger.info("Modelo resolvido (%s | %s) em %.4f s", method.upper(), backend, time.perf_counter() - t0)
         return self.history
+
+    def _solve_python(
+        self, total_steps: int, dt: float, every_n: int, method: Literal["rk4", "euler"]
+    ) -> None:
+        """Fallback em Python puro reutilizando self.rhs."""
+        half_dt, dt_6 = 0.5 * dt, dt / 6.0
+        idx = 1
+
+        for step in range(total_steps):
+            t = step * dt
+            y = self.state
+            k1 = self.rhs(t, y).copy()
+
+            if method == "rk4":
+                k2 = self.rhs(t + half_dt, y + half_dt * k1).copy()
+                k3 = self.rhs(t + half_dt, y + half_dt * k2).copy()
+                k4 = self.rhs(t + dt, y + dt * k3).copy()
+                y += dt_6 * (k1 + 2.0 * k2 + 2.0 * k3 + k4)
+            else:
+                y += dt * k1
+
+            next_step = step + 1
+            if next_step % every_n == 0:
+                t_next = next_step * dt
+                self.rhs(t_next, y)
+                self.times_eval[idx] = t_next
+                self._buf_state[idx] = y
+                self._buf_var[idx] = self.var
+                idx += 1
+
+        self._index = idx

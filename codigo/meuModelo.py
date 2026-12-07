@@ -1,29 +1,178 @@
+from __future__ import annotations
+
+import logging
 import sys
 import time
 from pathlib import Path
+from typing import Any, Literal
 
-# Permite encontrar a pasta "circulation" no diretório pai (Modelo Circulatorio)
 RAIZ_PROJETO = Path(__file__).resolve().parent.parent
 if str(RAIZ_PROJETO) not in sys.path:
     sys.path.insert(0, str(RAIZ_PROJETO))
 
-import matplotlib
-
-matplotlib.use("Agg")
-import matplotlib.pyplot as plt
-
-from circulation.base import CirculationModel
-
 # ==============================================================================
 # CONFIGURAÇÕES GERAIS DA SIMULAÇÃO E SAÍDA
 # ==============================================================================
-PASTA_RESULTADOS = Path("../resultados_Meu_Modelo")
-PASTA_GRAFICOS = Path("../graficos/Meu_Modelo")
+PASTA_RESULTADOS = RAIZ_PROJETO / "resultados_Meu_Modelo"
+PASTA_GRAFICOS = RAIZ_PROJETO / "graficos" / "Meu_Modelo"
 
 NUM_BATIMENTOS = 10
 DT = 1e-4
-METODO_INTEGRACAO = "forward_euler"
+DT_EVAL = 1e-3  # 800 pts/batimento; use DT_EVAL = DT se precisar de todas as amostras
+METODO_INTEGRACAO: Literal["rk4", "euler"] = "rk4"
+USAR_NUMBA = True
+EXIBIR_GRAFICOS = True  # True: salva e abre janelas | False: apenas salva PNGs
 DPI_SALVAMENTO = 300
+
+import matplotlib
+
+if not EXIBIR_GRAFICOS:
+    matplotlib.use("Agg")
+
+import matplotlib.pyplot as plt
+import numpy as np
+import numpy.typing as npt
+
+from circulation.base import CirculationModel, pack_valve_params, valve_flux_nb
+from circulation.log import setup_logging
+from circulation.time_varying_elastance import (
+    eval_blanco_packed,
+    njit,
+    pack_blanco_params,
+)
+
+logger = logging.getLogger(__name__)
+
+
+# ==============================================================================
+# KERNELS COMPILADOS COM NUMBA
+# ==============================================================================
+
+
+@njit(cache=True)
+def _rhs_cardio_nb(
+    t: float,
+    y: npt.NDArray[np.float64],
+    out_dy: npt.NDArray[np.float64],
+    out_var: npt.NDArray[np.float64],
+    store_var: bool,
+    rr: float,
+    ch_params: npt.NDArray[np.float64],
+    v0: npt.NDArray[np.float64],
+    valve_params: npt.NDArray[np.float64],
+    circ_params: npt.NDArray[np.float64],
+) -> None:
+    """Avaliar dy/dt = f(t, y) das 12 variáveis de estado em código nativo."""
+    V_LA, V_LV, V_RA, V_RV = y[0], y[1], y[2], y[3]
+    p_AR_SYS, p_VEN_SYS, p_AR_PUL, p_VEN_PUL = y[4], y[5], y[6], y[7]
+    Q_AR_SYS, Q_VEN_SYS, Q_AR_PUL, Q_VEN_PUL = y[8], y[9], y[10], y[11]
+
+    # Pressões instantâneas nas 4 câmaras: p(t) = E(t) * (V - V0)
+    p_LA = eval_blanco_packed(t, rr, ch_params[0]) * (V_LA - v0[0])
+    p_LV = eval_blanco_packed(t, rr, ch_params[1]) * (V_LV - v0[1])
+    p_RA = eval_blanco_packed(t, rr, ch_params[2]) * (V_RA - v0[2])
+    p_RV = eval_blanco_packed(t, rr, ch_params[3]) * (V_RV - v0[3])
+
+    # Fluxos através das 4 válvulas cardíacas
+    Q_MV = valve_flux_nb(p_LA, p_LV, valve_params[0, 0], valve_params[0, 1], valve_params[0, 2])
+    Q_AV = valve_flux_nb(p_LV, p_AR_SYS, valve_params[1, 0], valve_params[1, 1], valve_params[1, 2])
+    Q_TV = valve_flux_nb(p_RA, p_RV, valve_params[2, 0], valve_params[2, 1], valve_params[2, 2])
+    Q_PV = valve_flux_nb(p_RV, p_AR_PUL, valve_params[3, 0], valve_params[3, 1], valve_params[3, 2])
+
+    if store_var:
+        out_var[0], out_var[1], out_var[2], out_var[3] = p_LA, p_LV, p_RA, p_RV
+        out_var[4], out_var[5], out_var[6], out_var[7] = Q_MV, Q_AV, Q_TV, Q_PV
+        out_var[8] = 0.0  # I_ext
+
+    # Volumes cardíacos (dV/dt)
+    out_dy[0] = Q_VEN_PUL - Q_MV
+    out_dy[1] = Q_MV - Q_AV
+    out_dy[2] = Q_VEN_SYS - Q_TV
+    out_dy[3] = Q_TV - Q_PV
+
+    # Pressões vasculares (dp/dt)
+    out_dy[4] = (Q_AV - Q_AR_SYS) * circ_params[0]
+    out_dy[5] = (Q_AR_SYS - Q_VEN_SYS) * circ_params[1]
+    out_dy[6] = (Q_PV - Q_AR_PUL) * circ_params[2]
+    out_dy[7] = (Q_AR_PUL - Q_VEN_PUL) * circ_params[3]
+
+    # Fluxos vasculares (dQ/dt)
+    out_dy[8] = -(circ_params[4] * Q_AR_SYS + p_VEN_SYS - p_AR_SYS) * circ_params[8]
+    out_dy[9] = -(circ_params[5] * Q_VEN_SYS + p_RA - p_VEN_SYS) * circ_params[9]
+    out_dy[10] = -(circ_params[6] * Q_AR_PUL + p_VEN_PUL - p_AR_PUL) * circ_params[10]
+    out_dy[11] = -(circ_params[7] * Q_VEN_PUL + p_LA - p_VEN_PUL) * circ_params[11]
+
+
+@njit(cache=True)
+def _integrate_cardio_nb(
+    y: npt.NDArray[np.float64],
+    dy: npt.NDArray[np.float64],
+    var: npt.NDArray[np.float64],
+    total_steps: int,
+    dt: float,
+    output_every_n_steps: int,
+    use_rk4: bool,
+    rr: float,
+    ch_params: npt.NDArray[np.float64],
+    v0: npt.NDArray[np.float64],
+    valve_params: npt.NDArray[np.float64],
+    circ_params: npt.NDArray[np.float64],
+    times_eval: npt.NDArray[np.float64],
+    buf_state: npt.NDArray[np.float64],
+    buf_var: npt.NDArray[np.float64],
+) -> int:
+    """Executar o laço temporal completo (RK4 ou Euler) em código nativo."""
+    n_states = y.shape[0]
+    k1 = dy.copy()
+    k2 = np.empty(n_states, dtype=np.float64)
+    k3 = np.empty(n_states, dtype=np.float64)
+    k4 = np.empty(n_states, dtype=np.float64)
+    y_tmp = np.empty(n_states, dtype=np.float64)
+
+    half_dt = 0.5 * dt
+    dt_6 = dt / 6.0
+    idx = 1
+    k1_synced = True
+
+    for step in range(total_steps):
+        t = step * dt
+        t_next = (step + 1) * dt
+
+        if not k1_synced:
+            _rhs_cardio_nb(t, y, k1, var, False, rr, ch_params, v0, valve_params, circ_params)
+
+        if use_rk4:
+            t_half = t + half_dt
+            for i in range(n_states):
+                y_tmp[i] = y[i] + half_dt * k1[i]
+            _rhs_cardio_nb(t_half, y_tmp, k2, var, False, rr, ch_params, v0, valve_params, circ_params)
+
+            for i in range(n_states):
+                y_tmp[i] = y[i] + half_dt * k2[i]
+            _rhs_cardio_nb(t_half, y_tmp, k3, var, False, rr, ch_params, v0, valve_params, circ_params)
+
+            for i in range(n_states):
+                y_tmp[i] = y[i] + dt * k3[i]
+            _rhs_cardio_nb(t_next, y_tmp, k4, var, False, rr, ch_params, v0, valve_params, circ_params)
+
+            for i in range(n_states):
+                y[i] += dt_6 * (k1[i] + 2.0 * k2[i] + 2.0 * k3[i] + k4[i])
+        else:
+            for i in range(n_states):
+                y[i] += dt * k1[i]
+
+        if (step + 1) % output_every_n_steps == 0:
+            _rhs_cardio_nb(t_next, y, k1, var, True, rr, ch_params, v0, valve_params, circ_params)
+            k1_synced = True
+            times_eval[idx] = t_next
+            buf_state[idx, :] = y
+            buf_var[idx, :] = var
+            idx += 1
+        else:
+            k1_synced = False
+
+    dy[:] = k1
+    return idx
 
 
 # ==============================================================================
@@ -32,102 +181,99 @@ DPI_SALVAMENTO = 300
 
 
 class MeuModeloCardiovascular(CirculationModel):
-    """Modelo 0D de circulação fechada com 4 câmaras cardíacas, 4 válvulas e leitos sistêmico/pulmonar."""
+    """Modelo 0D de circulação fechada com 4 câmaras, 4 válvulas e leitos sistêmico/pulmonar."""
 
-    # --------------------------------------------------------------------------
-    # 1. INICIALIZAÇÃO E CONFIGURAÇÃO DOS COMPONENTES
-    # --------------------------------------------------------------------------
-
-    def __init__(self, *args, **kwargs):
-        """
-        Propósito: Inicializar o modelo cardiovascular carregando parâmetros
-        de válvulas, câmaras cardíacas e circuitos sistêmico/pulmonar.
-        """
+    def __init__(self, *args: Any, **kwargs: Any) -> None:
         super().__init__(*args, **kwargs)
+        self.sincronizar_parametros()
 
-        self._configurar_valvulas()
-        self._configurar_camaras()
-        self._configurar_circulacao()
-        self._initialize()
-
-    def _configurar_valvulas(self):
-        """
-        Propósito: Criar as funções de resistência variável (aberta/fechada)
-        para as 4 válvulas cardíacas (MV, AV, TV e PV).
-        """
-        valves = self.parameters["valves"]
-        self.R_MV = self._R(valves["MV"]["Rmin"], valves["MV"]["Rmax"])  # Mitral
-        self.R_AV = self._R(valves["AV"]["Rmin"], valves["AV"]["Rmax"])  # Aórtica
-        self.R_TV = self._R(valves["TV"]["Rmin"], valves["TV"]["Rmax"])  # Tricúspide
-        self.R_PV = self._R(valves["PV"]["Rmin"], valves["PV"]["Rmax"])  # Pulmonar
-
-    def _configurar_camaras(self):
-        """
-        Propósito: Configurar as curvas de elastância variável no tempo e os
-        volumes mortos (V0) das 4 câmaras cardíacas (LA, LV, RA e RV).
-        """
+    def sincronizar_parametros(self) -> None:
+        """Empacotar self.parameters em arrays contíguos para os kernels."""
+        rr = 1.0 / self.HR
         ch = self.parameters["chambers"]
-
-        # Funções de elastância E(t)
-        self._E_LA = self.time_varying_elastance(**ch["LA"])
-        self._E_LV = self.time_varying_elastance(**ch["LV"])
-        self._E_RA = self.time_varying_elastance(**ch["RA"])
-        self._E_RV = self.time_varying_elastance(**ch["RV"])
-
-        # Volumes de referência sem estresse (V0)
-        self.V0_LA = ch["LA"]["V0"]
-        self.V0_LV = ch["LV"]["V0"]
-        self.V0_RA = ch["RA"]["V0"]
-        self.V0_RV = ch["RV"]["V0"]
-
-    def _configurar_circulacao(self):
-        """
-        Propósito: Extrair capacitâncias (C), resistências (R) e inertâncias (L)
-        dos leitos arterial e venoso nas circulações sistêmica e pulmonar.
-        """
+        valves = self.parameters["valves"]
         sys_p = self.parameters["circulation"]["SYS"]
         pul_p = self.parameters["circulation"]["PUL"]
 
-        # Complacências / Capacitâncias (C)
-        self.C_AR_SYS = sys_p["C_AR"]
-        self.C_VEN_SYS = sys_p["C_VEN"]
-        self.C_AR_PUL = pul_p["C_AR"]
-        self.C_VEN_PUL = pul_p["C_VEN"]
+        self._nb_rr = rr
+        self._nb_ch_params = np.ascontiguousarray(
+            [
+                pack_blanco_params(
+                    EA=ch[k]["EA"], EB=ch[k]["EB"], tC=ch[k]["tC"],
+                    TC=ch[k]["TC"], TR=ch[k]["TR"], RR=rr,
+                    wrap_around=ch[k].get("wrap_around", False),
+                )
+                for k in ("LA", "LV", "RA", "RV")
+            ],
+            dtype=np.float64,
+        )
+        self._nb_v0 = np.array([ch[k]["V0"] for k in ("LA", "LV", "RA", "RV")], dtype=np.float64)
+        self._nb_valve_params = np.ascontiguousarray(
+            [pack_valve_params(valves[k]["Rmin"], valves[k]["Rmax"]) for k in ("MV", "AV", "TV", "PV")],
+            dtype=np.float64,
+        )
+        self._nb_circ_params = np.array(
+            [
+                1.0 / sys_p["C_AR"], 1.0 / sys_p["C_VEN"],
+                1.0 / pul_p["C_AR"], 1.0 / pul_p["C_VEN"],
+                sys_p["R_AR"], sys_p["R_VEN"], pul_p["R_AR"], pul_p["R_VEN"],
+                1.0 / sys_p["L_AR"], 1.0 / sys_p["L_VEN"],
+                1.0 / pul_p["L_AR"], 1.0 / pul_p["L_VEN"],
+            ],
+            dtype=np.float64,
+        )
 
-        # Resistências vasculares (R)
-        self.R_AR_SYS = sys_p["R_AR"]
-        self.R_VEN_SYS = sys_p["R_VEN"]
-        self.R_AR_PUL = pul_p["R_AR"]
-        self.R_VEN_PUL = pul_p["R_VEN"]
+    def _solve_numba(
+        self,
+        total_steps: int,
+        dt: float,
+        output_every_n_steps: int,
+        method: Literal["rk4", "euler"],
+        times_eval: npt.NDArray[np.float64],
+        buf_state: npt.NDArray[np.float64],
+        buf_var: npt.NDArray[np.float64],
+    ) -> int:
+        return _integrate_cardio_nb(
+            y=self.state, dy=self.dy, var=self.var,
+            total_steps=total_steps, dt=dt,
+            output_every_n_steps=output_every_n_steps,
+            use_rk4=(method == "rk4"),
+            rr=self._nb_rr, ch_params=self._nb_ch_params, v0=self._nb_v0,
+            valve_params=self._nb_valve_params, circ_params=self._nb_circ_params,
+            times_eval=times_eval, buf_state=buf_state, buf_var=buf_var,
+        )
 
-        # Inertâncias sanguíneas (L)
-        self.L_AR_SYS = sys_p["L_AR"]
-        self.L_VEN_SYS = sys_p["L_VEN"]
-        self.L_AR_PUL = pul_p["L_AR"]
-        self.L_VEN_PUL = pul_p["L_VEN"]
+    def rhs(self, t: float, y: npt.NDArray[np.float64]) -> npt.NDArray[np.float64]:
+        _rhs_cardio_nb(
+            t, y, self.dy, self.var, True,
+            self._nb_rr, self._nb_ch_params, self._nb_v0,
+            self._nb_valve_params, self._nb_circ_params,
+        )
+        return self.dy
 
-    # --------------------------------------------------------------------------
-    # 2. PROPRIEDADES E DEFINIÇÕES PADRÃO DO MODELO
-    # --------------------------------------------------------------------------
+    def verificar_conservacao_volume(self, history: dict[str, npt.NDArray[np.float64]]) -> float:
+        """Calcular o desvio absoluto máximo do volume sanguíneo total (mL)."""
+        sys_p = self.parameters["circulation"]["SYS"]
+        pul_p = self.parameters["circulation"]["PUL"]
+        v_total = (
+            history["V_LA"] + history["V_LV"] + history["V_RA"] + history["V_RV"]
+            + sys_p["C_AR"] * history["p_AR_SYS"]
+            + sys_p["C_VEN"] * history["p_VEN_SYS"]
+            + pul_p["C_AR"] * history["p_AR_PUL"]
+            + pul_p["C_VEN"] * history["p_VEN_PUL"]
+        )
+        return float(np.max(np.abs(v_total - v_total[0])))
 
     @property
     def HR(self) -> float:
-        """
-        Propósito: Expor a frequência cardíaca (Heart Rate, em Hz) configurada
-        nos parâmetros do modelo.
-        """
         return self.parameters["HR"]
 
     @staticmethod
-    def default_parameters() -> dict:
-        """
-        Propósito: Fornecer o conjunto padrão de parâmetros fisiológicos
-        (frequência cardíaca, câmaras, válvulas e circulação) caso o usuário
-        não informe valores customizados.
-        """
+    def default_parameters() -> dict[str, Any]:
         return {
             "HR": 1.25,
             "chambers": {
+                # Para ativar contração atrial: "wrap_around": True e "tC": 0.70
                 "LA": {"EA": 0.07, "EB": 0.18, "TC": 0.17, "TR": 0.17, "tC": 0.9, "V0": 4.0},
                 "LV": {"EA": 4.482, "EB": 0.170, "TC": 0.25, "TR": 0.40, "tC": 0.10, "V0": 42.0},
                 "RA": {"EA": 0.06, "EB": 0.07, "TC": 0.17, "TR": 0.17, "tC": 0.9, "V0": 4.0},
@@ -140,312 +286,124 @@ class MeuModeloCardiovascular(CirculationModel):
                 "PV": {"Rmin": 0.0075, "Rmax": 75006.2},
             },
             "circulation": {
-                "SYS": {
-                    "R_AR": 0.733,
-                    "C_AR": 1.372,
-                    "R_VEN": 0.32,
-                    "C_VEN": 11.363,
-                    "L_AR": 0.005,
-                    "L_VEN": 0.0005,
-                },
-                "PUL": {
-                    "R_AR": 0.046,
-                    "C_AR": 20.0,
-                    "R_VEN": 0.0015,
-                    "C_VEN": 16.0,
-                    "L_AR": 0.0005,
-                    "L_VEN": 0.0005,
-                },
+                "SYS": {"R_AR": 0.733, "C_AR": 1.372, "R_VEN": 0.32, "C_VEN": 11.363, "L_AR": 0.005, "L_VEN": 0.0005},
+                "PUL": {"R_AR": 0.046, "C_AR": 20.0, "R_VEN": 0.0015, "C_VEN": 16.0, "L_AR": 0.0005, "L_VEN": 0.0005},
             },
         }
 
     @staticmethod
-    def default_initial_conditions() -> dict:
-        """
-        Propósito: Fornecer o vetor inicial padrão das 12 variáveis de estado
-        (4 volumes cardíacos, 4 pressões vasculares e 4 fluxos vasculares) em t = 0.
-        """
+    def default_initial_conditions() -> dict[str, float]:
         return {
-            # Volumes das câmaras (mL)
-            "V_LA": 87.183,
-            "V_LV": 118.520,
-            "V_RA": 86.833,
-            "V_RV": 166.177,
-            # Pressões vasculares (mmHg)
-            "p_AR_SYS": 87.675,
-            "p_VEN_SYS": 35.898,
-            "p_AR_PUL": 19.545,
-            "p_VEN_PUL": 15.004,
-            # Fluxos vasculares (mL/s)
-            "Q_AR_SYS": 71.104,
-            "Q_VEN_SYS": 94.039,
-            "Q_AR_PUL": 94.084,
-            "Q_VEN_PUL": 473.279,
+            "V_LA": 87.183, "V_LV": 118.520, "V_RA": 86.833, "V_RV": 166.177,
+            "p_AR_SYS": 87.675, "p_VEN_SYS": 35.898, "p_AR_PUL": 19.545, "p_VEN_PUL": 15.004,
+            "Q_AR_SYS": 71.104, "Q_VEN_SYS": 94.039, "Q_AR_PUL": 94.084, "Q_VEN_PUL": 473.279,
         }
 
     @staticmethod
     def var_names() -> list[str]:
-        """
-        Propósito: Declarar os nomes das 9 variáveis auxiliares (pressões nas
-        câmaras, fluxos valvulares e corrente externa) salvas no histórico a cada passo.
-        """
-        return [
-            "p_LA", "p_LV", "p_RA", "p_RV",
-            "Q_MV", "Q_AV", "Q_TV", "Q_PV",
-            "I_ext",
-        ]
-
-    # --------------------------------------------------------------------------
-    # 3. DINÂMICA DO SISTEMA (SISTEMA DE EDOs)
-    # --------------------------------------------------------------------------
-
-    def rhs(self, t: float, y):
-        """
-        Propósito: Avaliar o lado direito do sistema de EDOs (dy/dt = f(t, y))
-        no instante t, atualizando as variáveis auxiliares e retornando as
-        derivadas temporais dos volumes, pressões e fluxos.
-        """
-        # 1. Desempacotamento das 12 variáveis de estado
-        V_LA, V_LV, V_RA, V_RV = y[0], y[1], y[2], y[3]
-        p_AR_SYS, p_VEN_SYS, p_AR_PUL, p_VEN_PUL = y[4], y[5], y[6], y[7]
-        Q_AR_SYS, Q_VEN_SYS, Q_AR_PUL, Q_VEN_PUL = y[8], y[9], y[10], y[11]
-
-        # 2. Pressões instantâneas nas 4 câmaras: p(t) = E(t) * (V - V0)
-        p_LA = self._E_LA(t) * (V_LA - self.V0_LA)
-        p_LV = self._E_LV(t) * (V_LV - self.V0_LV)
-        p_RA = self._E_RA(t) * (V_RA - self.V0_RA)
-        p_RV = self._E_RV(t) * (V_RV - self.V0_RV)
-
-        # 3. Fluxos através das 4 válvulas cardíacas
-        Q_MV = self.flux_through_valve(p_LA, p_LV, self.R_MV)
-        Q_AV = self.flux_through_valve(p_LV, p_AR_SYS, self.R_AV)
-        Q_TV = self.flux_through_valve(p_RA, p_RV, self.R_TV)
-        Q_PV = self.flux_through_valve(p_RV, p_AR_PUL, self.R_PV)
-
-        I_ext = 0.0  # Injeção/remoção externa de fluxo (nula por padrão)
-
-        # 4. Registro das variáveis auxiliares para histórico
-        self.var[0] = p_LA
-        self.var[1] = p_LV
-        self.var[2] = p_RA
-        self.var[3] = p_RV
-        self.var[4] = Q_MV
-        self.var[5] = Q_AV
-        self.var[6] = Q_TV
-        self.var[7] = Q_PV
-        self.var[8] = I_ext
-
-        # 5. Derivadas dos volumes cardíacos (dV/dt = Q_entrada - Q_saida)
-        self.dy[0] = Q_VEN_PUL - Q_MV  # dV_LA/dt
-        self.dy[1] = Q_MV - Q_AV       # dV_LV/dt
-        self.dy[2] = Q_VEN_SYS - Q_TV  # dV_RA/dt
-        self.dy[3] = Q_TV - Q_PV       # dV_RV/dt
-
-        # 6. Derivadas das pressões vasculares (dp/dt = (Q_entrada - Q_saida) / C)
-        self.dy[4] = (Q_AV - Q_AR_SYS) / self.C_AR_SYS                # dp_AR_SYS/dt
-        self.dy[5] = (Q_AR_SYS - Q_VEN_SYS + I_ext) / self.C_VEN_SYS  # dp_VEN_SYS/dt
-        self.dy[6] = (Q_PV - Q_AR_PUL) / self.C_AR_PUL                # dp_AR_PUL/dt
-        self.dy[7] = (Q_AR_PUL - Q_VEN_PUL) / self.C_VEN_PUL          # dp_VEN_PUL/dt
-
-        # 7. Derivadas dos fluxos vasculares (dQ/dt = -(R*Q + dp) / L)
-        self.dy[8] = -((self.R_AR_SYS * Q_AR_SYS + p_VEN_SYS - p_AR_SYS) / self.L_AR_SYS)
-        self.dy[9] = -((self.R_VEN_SYS * Q_VEN_SYS + p_RA - p_VEN_SYS) / self.L_VEN_SYS)
-        self.dy[10] = -((self.R_AR_PUL * Q_AR_PUL + p_VEN_PUL - p_AR_PUL) / self.L_AR_PUL)
-        self.dy[11] = -((self.R_VEN_PUL * Q_VEN_PUL + p_LA - p_VEN_PUL) / self.L_VEN_PUL)
-
-        return self.dy
+        return ["p_LA", "p_LV", "p_RA", "p_RV", "Q_MV", "Q_AV", "Q_TV", "Q_PV", "I_ext"]
 
 
 # ==============================================================================
-# FUNÇÕES DE SIMULAÇÃO E VISUALIZAÇÃO DO MODELO
+# SIMULAÇÃO E VISUALIZAÇÃO
 # ==============================================================================
 
 
-def executar_simulacao() -> tuple[MeuModeloCardiovascular, dict, int]:
-    """
-    Propósito: Instanciar MeuModeloCardiovascular, executar a integração
-    numérica e retornar o modelo, o histórico e os passos por batimento.
-    """
-    print("Iniciando a simulação do modelo cardiovascular...")
-    modelo = MeuModeloCardiovascular(outdir=PASTA_RESULTADOS, verbose=False)
-    history = modelo.solve(
-        num_beats=NUM_BATIMENTOS,
-        dt=DT,
-        method=METODO_INTEGRACAO,
-    )
-    passos_por_batimento = int((1.0 / modelo.HR) / DT)
-    return modelo, history, passos_por_batimento
+def _finalizar_figura(fig: plt.Figure, pasta_saida: Path, nome: str, fechar: bool) -> Path:
+    caminho = pasta_saida / nome
+    fig.tight_layout()
+    fig.savefig(caminho, dpi=DPI_SALVAMENTO, bbox_inches="tight")
+    if fechar:
+        plt.close(fig)
+    return caminho
 
 
-# --- FIGURA 1: GRADE 2x2 (2 LINHAS x 2 COLUNAS) — LOOPS PRESSÃO-VOLUME ---
-def plotar_figura1_pv_loops(
-    history: dict,
-    passos_por_batimento: int,
-    pasta_saida: Path,
+def plotar_pv_loops(
+    history: dict[str, npt.NDArray[np.float64]], passos_batimento: int, pasta_saida: Path, fechar: bool
 ) -> Path:
-    """
-    Propósito: Gerar e salvar a Figura 1 em grade 2x2 com os loops
-    Pressão-Volume das 4 câmaras cardíacas.
-    """
-    print("Gerando Figura 1: Loops Pressão-Volume (Grade 2x2)...")
-
-    fig, axes = plt.subplots(nrows=2, ncols=2, figsize=(12, 9))
-
-    # Mapeamento explícito de cada posição [linha, coluna] da grade 2x2
-    grade_pv = [
-        # [Linha 0, Coluna 0] -> Superior Esquerdo
-        (axes[0, 0], history["V_LA"], history["p_LA"], "Átrio Esquerdo (LA)", "purple"),
-        # [Linha 0, Coluna 1] -> Superior Direito
-        (axes[0, 1], history["V_LV"], history["p_LV"], "Ventrículo Esquerdo (LV)", "blue"),
-        # [Linha 1, Coluna 0] -> Inferior Esquerdo
-        (axes[1, 0], history["V_RA"], history["p_RA"], "Átrio Direito (RA)", "darkorange"),
-        # [Linha 1, Coluna 1] -> Inferior Direito
-        (axes[1, 1], history["V_RV"], history["p_RV"], "Ventrículo Direito (RV)", "green"),
+    fig, axes = plt.subplots(2, 2, figsize=(12, 9))
+    camaras = [
+        (axes[0, 0], "V_LA", "p_LA", "Átrio Esquerdo (LA)", "purple"),
+        (axes[0, 1], "V_LV", "p_LV", "Ventrículo Esquerdo (LV)", "blue"),
+        (axes[1, 0], "V_RA", "p_RA", "Átrio Direito (RA)", "darkorange"),
+        (axes[1, 1], "V_RV", "p_RV", "Ventrículo Direito (RV)", "green"),
     ]
-
-    for ax, vol, pres, titulo, cor in grade_pv:
-        ax.plot(vol, pres, color=cor, alpha=0.25, label="Todos os batimentos")
-        ax.plot(
-            vol[-passos_por_batimento:],
-            pres[-passos_por_batimento:],
-            color=cor,
-            lw=2,
-            label="Último batimento",
-        )
-        ax.set_title(f"PV Loop - {titulo}")
-        ax.set_xlabel("Volume (mL)")
-        ax.set_ylabel("Pressão (mmHg)")
+    for ax, kv, kp, titulo, cor in camaras:
+        ax.plot(history[kv], history[kp], color=cor, alpha=0.25, label="Todos os batimentos")
+        ax.plot(history[kv][-passos_batimento:], history[kp][-passos_batimento:], color=cor, lw=2, label="Último batimento")
+        ax.set(title=f"PV Loop - {titulo}", xlabel="Volume (mL)", ylabel="Pressão (mmHg)")
         ax.legend(loc="best", fontsize=8)
         ax.grid(True, linestyle=":", alpha=0.7)
-
-    caminho = pasta_saida / "figura1_pv_loops.png"
-    fig.tight_layout()
-    fig.savefig(caminho, dpi=DPI_SALVAMENTO, bbox_inches="tight")
-    plt.close(fig)
-    return caminho
+    return _finalizar_figura(fig, pasta_saida, "figura1_pv_loops.png", fechar)
 
 
-# --- FIGURA 2: GRADE 2x1 (2 LINHAS x 1 COLUNA) — PRESSÕES E VOLUMES NO TEMPO ---
-def plotar_figura2_sinais_tempo(history: dict, pasta_saida: Path) -> Path:
-    """
-    Propósito: Gerar e salvar a Figura 2 em grade 2x1 comparando as pressões
-    (painel superior) e os volumes das 4 câmaras (painel inferior) no tempo.
-    """
-    print("Gerando Figura 2: Pressões e Volumes no Tempo (Grade 2x1)...")
-
+def plotar_sinais_tempo(
+    history: dict[str, npt.NDArray[np.float64]], pasta_saida: Path, fechar: bool
+) -> Path:
     tempo = history["time"]
-    fig, axes = plt.subplots(nrows=2, ncols=1, sharex=True, figsize=(12, 9))
+    fig, (ax_p, ax_v) = plt.subplots(2, 1, sharex=True, figsize=(12, 9))
 
-    # [Linha 0] -> Painel Superior: Pressões
-    ax_pressoes = axes[0]
-    curvas_pressao = [
-        (history["p_LV"], "p_LV", "blue", "-"),
-        (history["p_LA"], "p_LA", "purple", "-"),
-        (history["p_RV"], "p_RV", "green", "-"),
-        (history["p_RA"], "p_RA", "darkorange", "-"),
-        (history["p_AR_SYS"], "p_AR_SYS", "red", "--"),
-        (history["p_AR_PUL"], "p_AR_PUL", "teal", "--"),
-    ]
-    for sinal, label, cor, estilo in curvas_pressao:
-        ax_pressoes.plot(tempo, sinal, label=label, color=cor, ls=estilo)
+    for k, cor, ls in [("p_LV", "blue", "-"), ("p_LA", "purple", "-"), ("p_RV", "green", "-"),
+                       ("p_RA", "darkorange", "-"), ("p_AR_SYS", "red", "--"), ("p_AR_PUL", "teal", "--")]:
+        ax_p.plot(tempo, history[k], label=k, color=cor, ls=ls)
+    ax_p.set(title="Pressões ao Longo do Tempo", ylabel="Pressão (mmHg)")
+    ax_p.legend(loc="upper right", ncol=3)
+    ax_p.grid(True, linestyle=":", alpha=0.7)
 
-    ax_pressoes.set_title("Pressões ao Longo do Tempo")
-    ax_pressoes.set_ylabel("Pressão (mmHg)")
-    ax_pressoes.legend(loc="upper right", ncol=3)
-    ax_pressoes.grid(True, linestyle=":", alpha=0.7)
+    for k, cor in [("V_LV", "blue"), ("V_LA", "purple"), ("V_RV", "green"), ("V_RA", "darkorange")]:
+        ax_v.plot(tempo, history[k], label=k, color=cor, lw=1.8)
+    ax_v.set(title="Volumes das 4 Câmaras ao Longo do Tempo", xlabel="Tempo (s)", ylabel="Volume (mL)")
+    ax_v.legend(loc="upper right", ncol=4)
+    ax_v.grid(True, linestyle=":", alpha=0.7)
 
-    # [Linha 1] -> Painel Inferior: Volumes
-    ax_volumes = axes[1]
-    curvas_volume = [
-        (history["V_LV"], "V_LV", "blue"),
-        (history["V_LA"], "V_LA", "purple"),
-        (history["V_RV"], "V_RV", "green"),
-        (history["V_RA"], "V_RA", "darkorange"),
-    ]
-    for sinal, label, cor in curvas_volume:
-        ax_volumes.plot(tempo, sinal, label=label, color=cor, lw=1.8)
-
-    ax_volumes.set_title("Volumes das 4 Câmaras ao Longo do Tempo")
-    ax_volumes.set_xlabel("Tempo (s)")
-    ax_volumes.set_ylabel("Volume (mL)")
-    ax_volumes.legend(loc="upper right", ncol=4)
-    ax_volumes.grid(True, linestyle=":", alpha=0.7)
-
-    caminho = pasta_saida / "figura2_sinais_tempo.png"
-    fig.tight_layout()
-    fig.savefig(caminho, dpi=DPI_SALVAMENTO, bbox_inches="tight")
-    plt.close(fig)
-    return caminho
+    return _finalizar_figura(fig, pasta_saida, "figura2_sinais_tempo.png", fechar)
 
 
-# --- FIGURA 3: GRADE 2x2 (2 LINHAS x 2 COLUNAS) — VOLUMES INDIVIDUAIS NO TEMPO ---
-def plotar_figura3_volumes_individuais(history: dict, pasta_saida: Path) -> Path:
-    """
-    Propósito: Gerar e salvar a Figura 3 em grade 2x2 exibindo a curva de
-    volume individual de cada uma das 4 câmaras ao longo do tempo.
-    """
-    print("Gerando Figura 3: Volumes Individuais das 4 Câmaras (Grade 2x2)...")
-
+def plotar_volumes_individuais(
+    history: dict[str, npt.NDArray[np.float64]], pasta_saida: Path, fechar: bool
+) -> Path:
     tempo = history["time"]
-    fig, axes = plt.subplots(nrows=2, ncols=2, sharex=True, figsize=(12, 8))
-
-    # Mapeamento explícito de cada posição [linha, coluna] da grade 2x2
-    grade_volumes = [
-        # [Linha 0, Coluna 0] -> Superior Esquerdo
-        (axes[0, 0], history["V_LA"], "Volume Átrio Esquerdo (V_LA)", "purple"),
-        # [Linha 0, Coluna 1] -> Superior Direito
-        (axes[0, 1], history["V_LV"], "Volume Ventrículo Esquerdo (V_LV)", "blue"),
-        # [Linha 1, Coluna 0] -> Inferior Esquerdo
-        (axes[1, 0], history["V_RA"], "Volume Átrio Direito (V_RA)", "darkorange"),
-        # [Linha 1, Coluna 1] -> Inferior Direito
-        (axes[1, 1], history["V_RV"], "Volume Ventrículo Direito (V_RV)", "green"),
+    fig, axes = plt.subplots(2, 2, sharex=True, figsize=(12, 8))
+    camaras = [
+        (axes[0, 0], "V_LA", "Volume Átrio Esquerdo (V_LA)", "purple"),
+        (axes[0, 1], "V_LV", "Volume Ventrículo Esquerdo (V_LV)", "blue"),
+        (axes[1, 0], "V_RA", "Volume Átrio Direito (V_RA)", "darkorange"),
+        (axes[1, 1], "V_RV", "Volume Ventrículo Direito (V_RV)", "green"),
     ]
-
-    for ax, vol, titulo, cor in grade_volumes:
-        ax.plot(tempo, vol, color=cor, lw=1.6)
-        ax.set_title(titulo)
-        ax.set_ylabel("Volume (mL)")
+    for ax, kv, titulo, cor in camaras:
+        ax.plot(tempo, history[kv], color=cor, lw=1.6)
+        ax.set(title=titulo, ylabel="Volume (mL)")
         ax.grid(True, linestyle=":", alpha=0.7)
-
-    # Rótulo do eixo X aplicado apenas na linha inferior da grade (Linha 1)
     axes[1, 0].set_xlabel("Tempo (s)")
     axes[1, 1].set_xlabel("Tempo (s)")
-
-    caminho = pasta_saida / "figura3_volumes_individuais.png"
-    fig.tight_layout()
-    fig.savefig(caminho, dpi=DPI_SALVAMENTO, bbox_inches="tight")
-    plt.close(fig)
-    return caminho
-
-
-# ==============================================================================
-# PONTO DE ENTRADA (SIMULA E GERA OS GRÁFICOS DO PRÓPRIO MODELO)
-# ==============================================================================
+    return _finalizar_figura(fig, pasta_saida, "figura3_volumes_individuais.png", fechar)
 
 
 def main() -> None:
-    """
-    Propósito: Executar a simulação do MeuModeloCardiovascular, imprimir um
-    resumo da execução no terminal e salvar os 3 gráficos na pasta de saída.
-    """
-    tempo_inicio = time.time()
+    """Executar a simulação, registrar o resumo no log e gerar os 3 gráficos."""
+    setup_logging()
+    t0 = time.perf_counter()
     PASTA_GRAFICOS.mkdir(parents=True, exist_ok=True)
 
-    modelo, history, passos_por_batimento = executar_simulacao()
+    modelo = MeuModeloCardiovascular(outdir=PASTA_RESULTADOS, verbose=False)
+    history = modelo.solve(
+        num_beats=NUM_BATIMENTOS, dt=DT, dt_eval=DT_EVAL,
+        method=METODO_INTEGRACAO, use_numba=USAR_NUMBA,
+    )
+    passos_batimento = int(round((1.0 / modelo.HR) / max(DT, DT_EVAL)))
 
-    print(
-        f"Modelo: {type(modelo).__name__} | HR: {modelo.HR} Hz "
-        f"({modelo.HR * 60:.0f} bpm) | Estados: {modelo.num_states} | "
-        f"Variáveis auxiliares: {modelo.num_vars}"
+    logger.info(
+        "Modelo: %s | HR: %.2f Hz (%.0f bpm) | Estados: %d | Vars: %d | Desvio vol.: %.3e mL",
+        type(modelo).__name__, modelo.HR, modelo.HR * 60.0,
+        modelo.num_states, modelo.num_vars, modelo.verificar_conservacao_volume(history),
     )
 
-    plotar_figura1_pv_loops(history, passos_por_batimento, PASTA_GRAFICOS)
-    plotar_figura2_sinais_tempo(history, PASTA_GRAFICOS)
-    plotar_figura3_volumes_individuais(history, PASTA_GRAFICOS)
+    fechar = not EXIBIR_GRAFICOS
+    plotar_pv_loops(history, passos_batimento, PASTA_GRAFICOS, fechar)
+    plotar_sinais_tempo(history, PASTA_GRAFICOS, fechar)
+    plotar_volumes_individuais(history, PASTA_GRAFICOS, fechar)
 
-    tempo_total = time.time() - tempo_inicio
-    print(f"Sucesso! Gráficos gerados e salvos em: {PASTA_GRAFICOS.absolute()}")
-    print(f"Tempo total de processamento: {tempo_total:.2f} segundos.")
+    logger.info("Gráficos salvos em: %s | Tempo total: %.2f s.", PASTA_GRAFICOS.resolve(), time.perf_counter() - t0)
 
 
 if __name__ == "__main__":

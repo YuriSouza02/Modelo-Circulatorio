@@ -9,7 +9,7 @@ import matplotlib.pyplot as plt
 # Assume que este script está em uma subpasta (ex: codigo/).
 # Se o script ficar diretamente na raiz do projeto, use: Path(__file__).resolve().parent
 RAIZ_PROJETO = Path(__file__).resolve().parent.parent
-PASTA_SAIDA_PADRAO = Path("graficos/Pacientes/")
+PASTA_SAIDA_PADRAO = Path("../graficos/Pacientes/")
 
 
 def resolver_caminho(caminho: str | Path, raiz: Path = RAIZ_PROJETO) -> Path:
