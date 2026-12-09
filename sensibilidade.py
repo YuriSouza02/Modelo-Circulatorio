@@ -36,19 +36,20 @@ from codigo.sensi_solver import (
 # ==============================================================================
 # 1. PAINEL DE REGÊNCIA GERAL (PACIENTES, FILTRAGEM, SIMULAÇÃO E SAÍDAS)
 # ==============================================================================
-PACIENTES: list[str] | None = ["C"]  # Lista de IDs (ex.: ["A", "B"]) ou None para todos em data/
+PACIENTES: list[str] | None = ["C", "A"]  # Lista de IDs (ex.: ["A", "B"]) ou None para todos em data/
 
 DATA_DIR = ROOT / "data"
 GRAF_DIR = ROOT / "graficos" / "paciente"  # Saída: graficos/paciente/<nome>/
 RES_DIR = ROOT / "resultados"
 
-CORTE_INICIO_DADOS = 0.00  # Fração descartada no início da medição (0.10 = 10%)
-CORTE_FIM_DADOS = 0.2     # Fração descartada no fim da medição (0.10 = 20%)
+CORTE_INICIO_DADOS = 0.1   # Fração descartada no início da medição (0.10 = 10%)
+CORTE_FIM_DADOS = 0.2      # Fração descartada no fim da medição (0.10 = 20%)
 
 NUM_BEATS = 10             # Ciclos cardíacos simulados para atingir regime estacionário
 DT = 0.001                 # Passo de integração RK4 [s]
 SEED = 42                  # Semente para reprodutibilidade (DE e Sobol)
 DPI_GRAFICOS = 500         # Resolução dos gráficos exportados
+LIMIAR_VARIACAO_PCT = 5.0  # Variação percentual absoluta mínima (|Δ%|) exibida no gráfico
 
 # ==============================================================================
 # 2. PAINEL DE OTIMIZAÇÃO E ANÁLISE DE SENSIBILIDADE
@@ -329,6 +330,7 @@ def salvar_resultados(
         "erro_L2": erro_l2, "RMSE_mL": rmse, "t_shift": t_shift, "vol_scale": vol_scale,
         "corte_inicio_dados": CORTE_INICIO_DADOS, "corte_fim_dados": CORTE_FIM_DADOS,
         "peso_platos": PESO_PLATOS, "expoente_platos": EXPOENTE_PLATOS, "peso_extremos": PESO_EXTREMOS,
+        "limiar_variacao_pct": LIMIAR_VARIACAO_PCT,
         "NUM_BEATS": NUM_BEATS, "DT": DT, "N_SOBOL": N_SOBOL,
         "num_parametros_sobol": len(parametros_mais_influentes),
         "parametros_mais_influentes": parametros_mais_influentes,
@@ -375,7 +377,9 @@ def processar_paciente(caminho: Path) -> None:
     gerar_graficos_paciente(
         dados=dados, tp=tp, vp=vp, t_mod=t_mod, V_mod=V_mod, hr=hr, t_shift=t_shift,
         erro=erro, rmse=rmse, nomes_sobol=nomes_sobol, Si=Si, nome=nome,
-        num_beats=NUM_BEATS, corte_ini=CORTE_INICIO_DADOS, corte_fim=CORTE_FIM_DADOS,
+        parametros_otimos=dict(zip(NAMES, x_opt.tolist())),
+        limiar_variacao_pct=LIMIAR_VARIACAO_PCT, num_beats=NUM_BEATS,
+        corte_ini=CORTE_INICIO_DADOS, corte_fim=CORTE_FIM_DADOS,
         n_sobol=N_SOBOL, pasta_graf=GRAF_DIR / nome, dpi=DPI_GRAFICOS,
     )
     print(f"Dados salvos: {arq_json.name} | {arq_csv.name}")

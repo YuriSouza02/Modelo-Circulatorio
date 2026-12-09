@@ -2,15 +2,16 @@
   "paciente_id": "A",
   "arquivo_dados": "paciente_A.json",
   "HR_Hz": 1.0949775518799247,
-  "erro_L2": 8.594519022142137,
-  "RMSE_mL": 1.1588847085331893,
-  "t_shift": 0.11781782955765656,
-  "vol_scale": 1.3646772464061088,
-  "corte_inicio_dados": 0.0,
-  "corte_fim_dados": 0.35,
+  "erro_L2": 17.879021512869286,
+  "RMSE_mL": 2.3081717521942293,
+  "t_shift": 0.11823483644718967,
+  "vol_scale": 1.1230955118290962,
+  "corte_inicio_dados": 0.1,
+  "corte_fim_dados": 0.2,
   "peso_platos": 3.5,
   "expoente_platos": 2.0,
   "peso_extremos": 4.0,
+  "limiar_variacao_pct": 5.0,
   "NUM_BEATS": 10,
   "DT": 0.001,
   "N_SOBOL": 256,
@@ -18,112 +19,112 @@
   "parametros_mais_influentes": [
     "chambers.LV.V0",
     "chambers.LV.EA",
+    "chambers.LV.TC",
     "chambers.LV.TR",
     "circulation.SYS.R_AR",
-    "chambers.LV.EB",
-    "circulation.SYS.C_AR",
-    "chambers.LV.TC",
     "chambers.LV.tC",
-    "chambers.LA.tC",
-    "circulation.SYS.R_VEN"
+    "circulation.SYS.R_VEN",
+    "chambers.LV.EB",
+    "circulation.PUL.L_VEN",
+    "circulation.SYS.C_AR"
   ],
   "ranking_sobol_top": [
     {
       "posicao": 1,
       "parametro": "chambers.LV.V0",
-      "S1": 0.593726,
-      "S1_conf": 0.125193,
-      "ST": 0.610835,
-      "ST_conf": 0.109189
+      "S1": 0.3592081301240731,
+      "S1_conf": 0.10401321365238665,
+      "ST": 0.38099000594866217,
+      "ST_conf": 0.08299331993854343
     },
     {
       "posicao": 2,
       "parametro": "chambers.LV.EA",
-      "S1": 0.239683,
-      "S1_conf": 0.084272,
-      "ST": 0.243739,
-      "ST_conf": 0.03972
+      "S1": 0.23218896056576707,
+      "S1_conf": 0.08183952037405519,
+      "ST": 0.2115641011092423,
+      "ST_conf": 0.03467438879153201
     },
     {
       "posicao": 3,
-      "parametro": "chambers.LV.TR",
-      "S1": 0.06871,
-      "S1_conf": 0.044395,
-      "ST": 0.06319,
-      "ST_conf": 0.01347
+      "parametro": "chambers.LV.TC",
+      "S1": 0.11802084472165542,
+      "S1_conf": 0.05366447427488957,
+      "ST": 0.16156270320483987,
+      "ST_conf": 0.044075587072747766
     },
     {
       "posicao": 4,
-      "parametro": "circulation.SYS.R_AR",
-      "S1": 0.055804,
-      "S1_conf": 0.031508,
-      "ST": 0.050757,
-      "ST_conf": 0.008738
+      "parametro": "chambers.LV.TR",
+      "S1": 0.045017036908319194,
+      "S1_conf": 0.058788403804383736,
+      "ST": 0.13985232679584636,
+      "ST_conf": 0.03402010277784994
     },
     {
       "posicao": 5,
-      "parametro": "chambers.LV.EB",
-      "S1": 0.019096,
-      "S1_conf": 0.025586,
-      "ST": 0.028886,
-      "ST_conf": 0.006359
+      "parametro": "circulation.SYS.R_AR",
+      "S1": 0.052773327804206537,
+      "S1_conf": 0.04445941441929943,
+      "ST": 0.06959650830275313,
+      "ST_conf": 0.011934276550415407
     },
     {
       "posicao": 6,
-      "parametro": "circulation.SYS.C_AR",
-      "S1": -0.003868,
-      "S1_conf": 0.016788,
-      "ST": 0.011204,
-      "ST_conf": 0.001984
+      "parametro": "chambers.LV.tC",
+      "S1": 0.04410072522492429,
+      "S1_conf": 0.03576242471742204,
+      "ST": 0.05877087978335073,
+      "ST_conf": 0.013477565147457342
     },
     {
       "posicao": 7,
-      "parametro": "chambers.LV.TC",
-      "S1": 0.000249,
-      "S1_conf": 0.012072,
-      "ST": 0.006293,
-      "ST_conf": 0.002015
+      "parametro": "circulation.SYS.R_VEN",
+      "S1": 0.021421990741234107,
+      "S1_conf": 0.02402161346150907,
+      "ST": 0.023310532209366793,
+      "ST_conf": 0.0052157525033645295
     },
     {
       "posicao": 8,
-      "parametro": "chambers.LV.tC",
-      "S1": 0.00027,
-      "S1_conf": 0.013403,
-      "ST": 0.005321,
-      "ST_conf": 0.001436
+      "parametro": "chambers.LV.EB",
+      "S1": -0.010901728481209223,
+      "S1_conf": 0.02203787957324303,
+      "ST": 0.01458538039816827,
+      "ST_conf": 0.0039038462775015503
     },
     {
       "posicao": 9,
-      "parametro": "chambers.LA.tC",
-      "S1": 0.000431,
-      "S1_conf": 0.00893,
-      "ST": 0.002416,
-      "ST_conf": 0.000749
+      "parametro": "circulation.PUL.L_VEN",
+      "S1": 0.014882840261586311,
+      "S1_conf": 0.018452117691457565,
+      "ST": 0.013886359653854532,
+      "ST_conf": 0.0032584336516721605
     },
     {
       "posicao": 10,
-      "parametro": "circulation.SYS.R_VEN",
-      "S1": 0.000854,
-      "S1_conf": 0.005764,
-      "ST": 0.001194,
-      "ST_conf": 0.000315
+      "parametro": "circulation.SYS.C_AR",
+      "S1": -0.0017937033724887488,
+      "S1_conf": 0.012809668824405585,
+      "ST": 0.006335970909509283,
+      "ST_conf": 0.001114290201321203
     }
   ],
   "pontos_totais": 85,
-  "pontos_utilizados": 55,
+  "pontos_utilizados": 60,
   "parametros_otimos": {
     "chambers.LA.EA": 0.07,
     "chambers.LA.EB": 0.18,
     "chambers.LA.TC": 0.17,
     "chambers.LA.TR": 0.17,
-    "chambers.LA.tC": 0.46714660879264214,
+    "chambers.LA.tC": 0.9,
     "chambers.LA.V0": 4.0,
-    "chambers.LV.EA": 1.1205001892618567,
-    "chambers.LV.EB": 0.42499972489768434,
-    "chambers.LV.TC": 0.1904924361762584,
-    "chambers.LV.TR": 0.2400000000000748,
-    "chambers.LV.tC": 0.21811865031377747,
-    "chambers.LV.V0": 44.38218929178866,
+    "chambers.LV.EA": 1.1205000019738556,
+    "chambers.LV.EB": 0.4156775822284899,
+    "chambers.LV.TC": 0.20333387639131872,
+    "chambers.LV.TR": 0.24000000000000002,
+    "chambers.LV.tC": 0.21776295186710246,
+    "chambers.LV.V0": 56.87317601263421,
     "chambers.RA.EA": 0.06,
     "chambers.RA.EB": 0.07,
     "chambers.RA.TC": 0.17,
@@ -144,9 +145,9 @@
     "valves.TV.Rmax": 75006.2,
     "valves.PV.Rmin": 0.0075,
     "valves.PV.Rmax": 75006.2,
-    "circulation.SYS.R_AR": 0.3665000000209452,
-    "circulation.SYS.C_AR": 0.6860000076018911,
-    "circulation.SYS.R_VEN": 0.27690762458133134,
+    "circulation.SYS.R_AR": 0.36650000058631443,
+    "circulation.SYS.C_AR": 1.5029831087509538,
+    "circulation.SYS.R_VEN": 0.16000052643128232,
     "circulation.SYS.C_VEN": 11.363,
     "circulation.SYS.L_AR": 0.005,
     "circulation.SYS.L_VEN": 0.0005,
@@ -155,6 +156,6 @@
     "circulation.PUL.R_VEN": 0.0015,
     "circulation.PUL.C_VEN": 16.0,
     "circulation.PUL.L_AR": 0.0005,
-    "circulation.PUL.L_VEN": 0.0005
+    "circulation.PUL.L_VEN": 0.0006357822966329612
   }
 }
