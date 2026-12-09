@@ -36,14 +36,14 @@ from codigo.sensi_solver import (
 # ==============================================================================
 # 1. PAINEL DE REGÊNCIA GERAL (PACIENTES, FILTRAGEM, SIMULAÇÃO E SAÍDAS)
 # ==============================================================================
-PACIENTES: list[str] | None = ["A"]  # Lista de IDs (ex.: ["A", "B"]) ou None para todos em data/
+PACIENTES: list[str] | None = ["C"]  # Lista de IDs (ex.: ["A", "B"]) ou None para todos em data/
 
 DATA_DIR = ROOT / "data"
 GRAF_DIR = ROOT / "graficos" / "paciente"  # Saída: graficos/paciente/<nome>/
 RES_DIR = ROOT / "resultados"
 
 CORTE_INICIO_DADOS = 0.00  # Fração descartada no início da medição (0.10 = 10%)
-CORTE_FIM_DADOS = 0.35     # Fração descartada no fim da medição (0.10 = 20%)
+CORTE_FIM_DADOS = 0.2     # Fração descartada no fim da medição (0.10 = 20%)
 
 NUM_BEATS = 10             # Ciclos cardíacos simulados para atingir regime estacionário
 DT = 0.001                 # Passo de integração RK4 [s]
@@ -56,6 +56,10 @@ DPI_GRAFICOS = 500         # Resolução dos gráficos exportados
 NUM_PARAMS_SOBOL = 10      # Quantidade X de parâmetros mais influentes selecionados para o ajuste
 FORCAR_SOBOL = False       # True força reexecução do Sobol mesmo sem mudança no nº de parâmetros
 PARAMETROS_CANDIDATOS_SOBOL: list[str] | None = None  # None avalia todos os parâmetros não nulos
+
+PESO_PLATOS = 3.5          # Peso extra (formato em U) nos platôs superior e inferior (0 = desativado)
+EXPOENTE_PLATOS = 2.0      # Curvatura do peso em U (2 = quadrático, 4 = mais focado nas pontas)
+PESO_EXTREMOS = 4.0        # Penalidade explícita para erro de topo (VDF), fundo (VSF) e amplitude (SV)
 
 # Fatores multiplicativos (min, max) específicos por parâmetro e fallback padrão
 LIMITES_PARAMETROS: dict[str, tuple[float, float]] = {
@@ -142,11 +146,24 @@ def filtrar_dados_paciente(
     return tp[i0:i1], vp[i0:i1], i0, i1
 
 
+def calcular_pesos_platos(vp: np.ndarray, peso_platos: float, expoente: float) -> np.ndarray:
+    """Gerar pesos em formato 'U' priorizando os platôs superior e inferior da curva clínica."""
+    if peso_platos <= 0.0:
+        return np.ones_like(vp, dtype=np.float64)
+    v_min, v_max = float(np.min(vp)), float(np.max(vp))
+    amp = v_max - v_min
+    if amp <= 1e-12:
+        return np.ones_like(vp, dtype=np.float64)
+    u = (vp - v_min) / amp  # 0 no platô inferior, 1 no platô superior
+    return 1.0 + peso_platos * np.power(np.abs(2.0 * u - 1.0), expoente)
+
+
 # --- 4. Análise de Sensibilidade (Sobol) e Calibração (DE + TRF) ---
 def executar_sobol(
-    x_base_full: np.ndarray, tp: np.ndarray, vp: np.ndarray, hr: float, t_shift_base: float, vol_scale_base: float
+    x_base_full: np.ndarray, tp: np.ndarray, vp: np.ndarray, pesos_vp: np.ndarray,
+    hr: float, t_shift_base: float, vol_scale_base: float,
 ) -> tuple[list[str], dict[str, Any]]:
-    """Quantificar a influência de cada variável candidata sobre o erro L2 antes do ajuste."""
+    """Quantificar a influência de cada variável candidata sobre o erro ponderado nos platôs."""
     print(f"\n1. Análise de Sobol (+-{VAR_SOBOL * 100:.0f}%, N={N_SOBOL}) sobre o erro...")
     idx_sobol = obter_indices_candidatos_sobol()
     nomes_sobol = [NAMES[i] for i in idx_sobol]
@@ -164,7 +181,10 @@ def executar_sobol(
 
     t1 = time.perf_counter()
     Y = np.asarray(
-        avaliar_lote_sobol_rk4(param_values, IC_DEFAULT_VEC, tp, vp, hr, t_shift_base, vol_scale_base, NUM_BEATS, DT),
+        avaliar_lote_sobol_rk4(
+            param_values, IC_DEFAULT_VEC, tp, vp, hr, t_shift_base, vol_scale_base,
+            NUM_BEATS, DT, pesos_vp, PESO_EXTREMOS,
+        ),
         dtype=np.float64,
     )
     n_nans = int(np.isnan(Y).sum())
@@ -179,7 +199,9 @@ def executar_sobol(
     )
 
 
-def obter_sensibilidade_sobol(nome: str, tp: np.ndarray, vp: np.ndarray, hr: float) -> tuple[list[str], dict[str, Any], list[str]]:
+def obter_sensibilidade_sobol(
+    nome: str, tp: np.ndarray, vp: np.ndarray, pesos_vp: np.ndarray, hr: float
+) -> tuple[list[str], dict[str, Any], list[str]]:
     """Executar Sobol apenas se o número de parâmetros do paciente mudou ou se forçado."""
     if NUM_PARAMS_SOBOL < 1:
         raise ValueError("NUM_PARAMS_SOBOL deve ser maior ou igual a 1.")
@@ -207,7 +229,7 @@ def obter_sensibilidade_sobol(nome: str, tp: np.ndarray, vp: np.ndarray, hr: flo
 
     if recalcular:
         print(f"\n[Sobol] Executando nova análise ({motivo})...")
-        nomes_sobol, Si = executar_sobol(VALS_DEFAULT, tp, vp, hr, T_SHIFT_INICIAL, VOL_SCALE_INICIAL)
+        nomes_sobol, Si = executar_sobol(VALS_DEFAULT, tp, vp, pesos_vp, hr, T_SHIFT_INICIAL, VOL_SCALE_INICIAL)
 
     top_indices = np.argsort(Si["ST"])[::-1][:qtd_alvo]
     parametros_mais_influentes = [nomes_sobol[idx] for idx in top_indices]
@@ -220,9 +242,9 @@ def obter_sensibilidade_sobol(nome: str, tp: np.ndarray, vp: np.ndarray, hr: flo
 
 
 def calibrar_paciente(
-    tp: np.ndarray, vp: np.ndarray, hr: float, parametros_selecionados: list[str]
+    tp: np.ndarray, vp: np.ndarray, pesos_vp: np.ndarray, hr: float, parametros_selecionados: list[str]
 ) -> tuple[np.ndarray, float, float, float, float]:
-    """Ajustar a curva V_LV usando todos os X parâmetros selecionados pelo Sobol."""
+    """Ajustar a curva V_LV priorizando os platôs com todos os X parâmetros do Sobol."""
     idx_ativos = np.array([NAME_TO_IDX[n] for n in parametros_selecionados], dtype=np.int64)
     bounds = [
         (
@@ -234,25 +256,28 @@ def calibrar_paciente(
     x0 = np.array([VALS_DEFAULT[NAME_TO_IDX[n]] for n in parametros_selecionados] + [T_SHIFT_INICIAL, VOL_SCALE_INICIAL], dtype=np.float64)
 
     # Aquecimento JIT (solver RK4 + Numba)
-    avaliar_lote_de_rk4(x0[:, None], VALS_DEFAULT, idx_ativos, IC_DEFAULT_VEC, tp, vp, hr, NUM_BEATS, DT)
+    avaliar_lote_de_rk4(x0[:, None], VALS_DEFAULT, idx_ativos, IC_DEFAULT_VEC, tp, vp, hr, NUM_BEATS, DT, pesos_vp, PESO_EXTREMOS)
     montar_vetor_completo_jit(x0, VALS_DEFAULT, idx_ativos)
 
     print(f"\n2A. Ajuste Global (Evolução Diferencial) com {len(parametros_selecionados)} parâmetros do Sobol...")
     t0 = time.perf_counter()
     res_de = differential_evolution(
         lambda pop: avaliar_lote_de_rk4(
-            np.ascontiguousarray(pop, dtype=np.float64), VALS_DEFAULT, idx_ativos, IC_DEFAULT_VEC, tp, vp, hr, NUM_BEATS, DT
+            np.ascontiguousarray(pop, dtype=np.float64), VALS_DEFAULT, idx_ativos, IC_DEFAULT_VEC,
+            tp, vp, hr, NUM_BEATS, DT, pesos_vp, PESO_EXTREMOS,
         ),
         bounds=bounds, x0=x0, seed=SEED, **CONFIG_DE,
     )
-    print(f"DE concluída em {time.perf_counter() - t0:.2f}s | Erro L2 = {res_de.fun:.4f}")
+    print(f"DE concluída em {time.perf_counter() - t0:.2f}s | Custo Ponderado = {res_de.fun:.4f}")
 
     print("\n2B. Refinamento Local (Trust Region Reflective)...")
     t_ref = time.perf_counter()
 
     def residuos_local(x_otim: np.ndarray) -> np.ndarray:
         x_full, t_shift, vol_scale = montar_vetor_completo_jit(x_otim, VALS_DEFAULT, idx_ativos)
-        return calcular_residuos_rk4(x_full, IC_DEFAULT_VEC, tp, vp, hr, t_shift, vol_scale, NUM_BEATS, DT)[0]
+        return calcular_residuos_rk4(
+            x_full, IC_DEFAULT_VEC, tp, vp, hr, t_shift, vol_scale, NUM_BEATS, DT, pesos_vp, PESO_EXTREMOS
+        )[0]
 
     lb, ub = np.array([b[0] for b in bounds], dtype=np.float64), np.array([b[1] for b in bounds], dtype=np.float64)
     lb[-2], ub[-2] = T_SHIFT_BOUNDS_TRF
@@ -262,10 +287,15 @@ def calibrar_paciente(
     x_best[-2] %= 1.0
 
     x_opt_full, t_shift_opt, vol_scale_opt = montar_vetor_completo_jit(x_best, VALS_DEFAULT, idx_ativos)
-    erro_opt = float(np.linalg.norm(residuos_local(x_best)))
+
+    # Erro físico puro (sem pesos nos platôs/extremos) para comparação em mL reais
+    res_puro = calcular_residuos_rk4(
+        x_opt_full, IC_DEFAULT_VEC, tp, vp, hr, t_shift_opt, vol_scale_opt, NUM_BEATS, DT, np.ones_like(vp), 0.0
+    )[0][: len(vp)]
+    erro_opt = float(np.linalg.norm(res_puro))
     rmse_opt = erro_opt / np.sqrt(len(vp))
 
-    print(f"Refinamento em {time.perf_counter() - t_ref:.2f}s | L2: {erro_opt:.4f} | RMSE: {rmse_opt:.2f} mL")
+    print(f"Refinamento em {time.perf_counter() - t_ref:.2f}s | L2 real: {erro_opt:.4f} | RMSE: {rmse_opt:.2f} mL")
     print(f"Fase ótima (t_shift): {t_shift_opt:.3f} | Escala volêmica: {vol_scale_opt:.3f}x")
     return x_opt_full, t_shift_opt, vol_scale_opt, erro_opt, rmse_opt
 
@@ -298,6 +328,7 @@ def salvar_resultados(
         "paciente_id": nome, "arquivo_dados": arquivo_dados, "HR_Hz": hr,
         "erro_L2": erro_l2, "RMSE_mL": rmse, "t_shift": t_shift, "vol_scale": vol_scale,
         "corte_inicio_dados": CORTE_INICIO_DADOS, "corte_fim_dados": CORTE_FIM_DADOS,
+        "peso_platos": PESO_PLATOS, "expoente_platos": EXPOENTE_PLATOS, "peso_extremos": PESO_EXTREMOS,
         "NUM_BEATS": NUM_BEATS, "DT": DT, "N_SOBOL": N_SOBOL,
         "num_parametros_sobol": len(parametros_mais_influentes),
         "parametros_mais_influentes": parametros_mais_influentes,
@@ -328,12 +359,13 @@ def processar_paciente(caminho: Path) -> None:
 
     tp_bruto, vp_bruto = np.array(dados["volume_t"], dtype=np.float64), np.array(dados["volume"], dtype=np.float64)
     tp, vp, i0, i1 = filtrar_dados_paciente(tp_bruto, vp_bruto, CORTE_INICIO_DADOS, CORTE_FIM_DADOS)
+    pesos_vp = calcular_pesos_platos(vp, PESO_PLATOS, EXPOENTE_PLATOS)
     hr = 1.0 / float(dados["tCycle"])
 
     print(f"\n=== PACIENTE {nome} | HR: {hr:.3f} Hz ({hr*60:.1f} bpm) | Pontos: {len(tp)}/{len(tp_bruto)} (cortes: {i0} ini, {len(tp_bruto)-i1} fim) ===")
 
-    nomes_sobol, Si, parametros_mais_influentes = obter_sensibilidade_sobol(nome, tp, vp, hr)
-    x_opt, t_shift, vol_scale, erro, rmse = calibrar_paciente(tp, vp, hr, parametros_mais_influentes)
+    nomes_sobol, Si, parametros_mais_influentes = obter_sensibilidade_sobol(nome, tp, vp, pesos_vp, hr)
+    x_opt, t_shift, vol_scale, erro, rmse = calibrar_paciente(tp, vp, pesos_vp, hr, parametros_mais_influentes)
     t_mod, V_mod = integrar_completo_rk4(IC_DEFAULT_VEC * vol_scale, x_opt, hr, NUM_BEATS, DT)
 
     arq_json, arq_csv = salvar_resultados(

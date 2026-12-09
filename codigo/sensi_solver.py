@@ -160,10 +160,12 @@ def integrar_completo_rk4(
 def calcular_residuos_rk4(
     x_full: np.ndarray, ic_base: np.ndarray, tp: np.ndarray, vp: np.ndarray,
     hr: float, t_shift: float, vol_scale: float, num_beats: int, dt: float,
+    pesos_vp: np.ndarray, peso_extremos: float,
 ) -> tuple[np.ndarray, bool]:
-    """Alinhar `tp` via `t_shift`, interpolar último ciclo e retornar resíduos `(V_modelo - V_paciente)`."""
+    """Alinhar `tp`, aplicar pesos nos platôs e anexar penalidades de topo, fundo e amplitude (SV)."""
     tb, Vb, ok = integrar_ultimo_batimento_rk4(ic_base * vol_scale, x_full, hr, num_beats, dt)
-    residuos = np.full(len(vp), 1e4, dtype=np.float64)
+    n_vp = len(vp)
+    residuos = np.full(n_vp + 3, 1e4, dtype=np.float64)
     if not ok or len(tb) < 2:
         return residuos, False
 
@@ -172,17 +174,33 @@ def calcular_residuos_rk4(
     tb_c[:n], tb_c[n] = tb, beat
     Vb_c[:n], Vb_c[n] = Vb, Vb[0]
 
-    diff = np.interp(np.mod(tp + t_shift * beat, beat), tb_c, Vb_c) - vp
-    return (diff, True) if np.all(np.isfinite(diff)) else (residuos, False)
+    diff = (np.interp(np.mod(tp + t_shift * beat, beat), tb_c, Vb_c) - vp) * pesos_vp
+    if not np.all(np.isfinite(diff)):
+        return residuos, False
+
+    out = np.empty(n_vp + 3, dtype=np.float64)
+    out[:n_vp] = diff
+    if peso_extremos > 0.0:
+        v_max_m, v_min_m = np.max(Vb), np.min(Vb)
+        v_max_p, v_min_p = np.max(vp), np.min(vp)
+        out[n_vp] = peso_extremos * (v_max_m - v_max_p)
+        out[n_vp + 1] = peso_extremos * (v_min_m - v_min_p)
+        out[n_vp + 2] = peso_extremos * ((v_max_m - v_min_m) - (v_max_p - v_min_p))
+    else:
+        out[n_vp], out[n_vp + 1], out[n_vp + 2] = 0.0, 0.0, 0.0
+    return out, True
 
 
 @njit(cache=True)
 def avaliar_erro_l2_rk4(
     x_full: np.ndarray, ic_base: np.ndarray, tp: np.ndarray, vp: np.ndarray,
     hr: float, t_shift: float, vol_scale: float, num_beats: int, dt: float,
+    pesos_vp: np.ndarray, peso_extremos: float,
 ) -> float:
-    """Calcular norma euclidiana (L2) do erro como função objetivo escalar para DE e Sobol."""
-    res, ok = calcular_residuos_rk4(x_full, ic_base, tp, vp, hr, t_shift, vol_scale, num_beats, dt)
+    """Calcular norma euclidiana (L2) ponderada do erro como função objetivo para DE e Sobol."""
+    res, ok = calcular_residuos_rk4(
+        x_full, ic_base, tp, vp, hr, t_shift, vol_scale, num_beats, dt, pesos_vp, peso_extremos
+    )
     return float(np.sqrt(np.sum(res * res))) if ok else math.nan
 
 
@@ -193,6 +211,7 @@ def avaliar_erro_l2_rk4(
 def avaliar_lote_de_rk4(
     pop_matrix: np.ndarray, vals_default: np.ndarray, idx_ativos: np.ndarray,
     ic_base: np.ndarray, tp: np.ndarray, vp: np.ndarray, hr: float, num_beats: int, dt: float,
+    pesos_vp: np.ndarray, peso_extremos: float,
 ) -> np.ndarray:
     """Avaliar em paralelo (`prange`) uma geração da Evolução Diferencial penalizando divergências (`1e6`)."""
     n_ind, n_ativos = pop_matrix.shape[1], len(idx_ativos)
@@ -203,7 +222,8 @@ def avaliar_lote_de_rk4(
         for j in range(n_ativos):
             x_full[idx_ativos[j]] = pop_matrix[j, k]
         erro = avaliar_erro_l2_rk4(
-            x_full, ic_base, tp, vp, hr, pop_matrix[n_ativos, k], pop_matrix[n_ativos + 1, k], num_beats, dt
+            x_full, ic_base, tp, vp, hr, pop_matrix[n_ativos, k], pop_matrix[n_ativos + 1, k],
+            num_beats, dt, pesos_vp, peso_extremos,
         )
         erros[k] = 1e6 if not math.isfinite(erro) else erro
     return erros
@@ -213,10 +233,13 @@ def avaliar_lote_de_rk4(
 def avaliar_lote_sobol_rk4(
     param_matrix: np.ndarray, ic_base: np.ndarray, tp: np.ndarray, vp: np.ndarray,
     hr: float, t_shift: float, vol_scale: float, num_beats: int, dt: float,
+    pesos_vp: np.ndarray, peso_extremos: float,
 ) -> np.ndarray:
     """Avaliar em paralelo (`prange`) todas as amostras da análise de sensibilidade de Sobol."""
     n_amostras = param_matrix.shape[0]
     saidas = np.empty(n_amostras, dtype=np.float64)
     for k in prange(n_amostras):
-        saidas[k] = avaliar_erro_l2_rk4(param_matrix[k], ic_base, tp, vp, hr, t_shift, vol_scale, num_beats, dt)
-    return saidas
+        saidas[k] = avaliar_erro_l2_rk4(
+            param_matrix[k], ic_base, tp, vp, hr, t_shift, vol_scale, num_beats, dt, pesos_vp, peso_extremos
+        )
+    return saidas   
