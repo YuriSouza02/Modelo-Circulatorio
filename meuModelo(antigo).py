@@ -1,5 +1,5 @@
 import numpy as np
-from circulation.base import CirculationModel
+from circulation_Regazzoni.base import CirculationModel
 
 
 class MeuModeloCardiovascular(CirculationModel):

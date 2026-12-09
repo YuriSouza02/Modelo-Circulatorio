@@ -3,7 +3,9 @@ venv/
 .venv/
 
 # Arquivos gerados pelo código e imagens
-graficos/
-resultados_meu_modelo/
+graficos_comparacao/
+.graficos_comparacao/
+results/
+.results/
 __pycache__/
 *.pyc
