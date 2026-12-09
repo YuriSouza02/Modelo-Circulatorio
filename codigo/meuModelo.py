@@ -20,15 +20,15 @@ PASTA_RESULTADOS = RAIZ_PROJETO / "resultados_Meu_Modelo"
 PASTA_GRAFICOS = RAIZ_PROJETO / "graficos" / "Meu_Modelo"
 
 # --- 1.2 Parâmetros da Integração Numérica ---
-NUM_BATIMENTOS = 10                         # Ciclos cardíacos simulados (regime estacionário ~6+)
-DT = 1e-4                                   # Passo de integração interna [s]
-DT_EVAL = 1e-3                              # Passo de amostragem salva [s] (use DT para resolução total)
+NUM_BATIMENTOS = 10  # Ciclos cardíacos simulados (regime estacionário ~6+)
+DT = 1e-4  # Passo de integração interna [s]
+DT_EVAL = 1e-3  # Passo de amostragem salva [s] (use DT para resolução total)
 METODO_INTEGRACAO: Literal["rk4", "euler"] = "rk4"
-USAR_NUMBA = True                           # True: aceleração JIT | False: fallback em Python puro
+USAR_NUMBA = True  # True: aceleração JIT | False: fallback em Python puro
 
 # --- 1.3 Parâmetros de Visualização e Exportação ---
-EXIBIR_GRAFICOS = True                      # True: salva PNGs e abre janelas | False: apenas salva PNGs
-DPI_SALVAMENTO = 300                        # Resolução das imagens exportadas [DPI]
+EXIBIR_GRAFICOS = True  # True: salva PNGs e abre janelas | False: apenas salva PNGs
+DPI_SALVAMENTO = 300  # Resolução das imagens exportadas [DPI]
 
 # --- 1.4 Parâmetros Fisiológicos Padrão do Circuito 0D ---
 # Unidades: HR [Hz] | E [mmHg/mL] | t, TC, TR [s] | V0 [mL]
@@ -38,9 +38,23 @@ PARAMETROS_PADRAO: dict[str, Any] = {
     "chambers": {
         # Para ativar contração atrial: definir "wrap_around": True e "tC": 0.70
         "LA": {"EA": 0.070, "EB": 0.180, "TC": 0.17, "TR": 0.17, "tC": 0.90, "V0": 4.0},
-        "LV": {"EA": 4.482, "EB": 0.170, "TC": 0.25, "TR": 0.40, "tC": 0.10, "V0": 42.0},
+        "LV": {
+            "EA": 4.482,
+            "EB": 0.170,
+            "TC": 0.25,
+            "TR": 0.40,
+            "tC": 0.10,
+            "V0": 42.0,
+        },
         "RA": {"EA": 0.060, "EB": 0.070, "TC": 0.17, "TR": 0.17, "tC": 0.90, "V0": 4.0},
-        "RV": {"EA": 0.200, "EB": 0.029, "TC": 0.25, "TR": 0.40, "tC": 0.10, "V0": 16.0},
+        "RV": {
+            "EA": 0.200,
+            "EB": 0.029,
+            "TC": 0.25,
+            "TR": 0.40,
+            "tC": 0.10,
+            "V0": 16.0,
+        },
     },
     "valves": {
         "MV": {"Rmin": 0.0075, "Rmax": 75006.2},  # Mitral
@@ -50,12 +64,20 @@ PARAMETROS_PADRAO: dict[str, Any] = {
     },
     "circulation": {
         "SYS": {  # Leito Sistêmico
-            "R_AR": 0.733, "C_AR": 1.372, "L_AR": 0.0050,
-            "R_VEN": 0.320, "C_VEN": 11.363, "L_VEN": 0.0005,
+            "R_AR": 0.733,
+            "C_AR": 1.372,
+            "L_AR": 0.0050,
+            "R_VEN": 0.320,
+            "C_VEN": 11.363,
+            "L_VEN": 0.0005,
         },
         "PUL": {  # Leito Pulmonar
-            "R_AR": 0.046, "C_AR": 20.000, "L_AR": 0.0005,
-            "R_VEN": 0.0015, "C_VEN": 16.000, "L_VEN": 0.0005,
+            "R_AR": 0.046,
+            "C_AR": 20.000,
+            "L_AR": 0.0005,
+            "R_VEN": 0.0015,
+            "C_VEN": 16.000,
+            "L_VEN": 0.0005,
         },
     },
 }
@@ -63,9 +85,18 @@ PARAMETROS_PADRAO: dict[str, Any] = {
 # --- 1.5 Condições Iniciais Padrão em t = 0 ---
 # Unidades: Volumes [mL] | Pressões [mmHg] | Fluxos [mL/s]
 CONDICOES_INICIAIS_PADRAO: dict[str, float] = {
-    "V_LA": 87.183, "V_LV": 118.520, "V_RA": 86.833, "V_RV": 166.177,
-    "p_AR_SYS": 87.675, "p_VEN_SYS": 35.898, "p_AR_PUL": 19.545, "p_VEN_PUL": 15.004,
-    "Q_AR_SYS": 71.104, "Q_VEN_SYS": 94.039, "Q_AR_PUL": 94.084, "Q_VEN_PUL": 473.279,
+    "V_LA": 87.183,
+    "V_LV": 118.520,
+    "V_RA": 86.833,
+    "V_RV": 166.177,
+    "p_AR_SYS": 87.675,
+    "p_VEN_SYS": 35.898,
+    "p_AR_PUL": 19.545,
+    "p_VEN_PUL": 15.004,
+    "Q_AR_SYS": 71.104,
+    "Q_VEN_SYS": 94.039,
+    "Q_AR_PUL": 94.084,
+    "Q_VEN_PUL": 473.279,
 }
 
 # ==============================================================================
@@ -120,10 +151,18 @@ def _rhs_cardio_nb(
     p_RA = eval_blanco_packed(t, rr, ch_params[2]) * (V_RA - v0[2])
     p_RV = eval_blanco_packed(t, rr, ch_params[3]) * (V_RV - v0[3])
 
-    Q_MV = valve_flux_nb(p_LA, p_LV, valve_params[0, 0], valve_params[0, 1], valve_params[0, 2])
-    Q_AV = valve_flux_nb(p_LV, p_AR_SYS, valve_params[1, 0], valve_params[1, 1], valve_params[1, 2])
-    Q_TV = valve_flux_nb(p_RA, p_RV, valve_params[2, 0], valve_params[2, 1], valve_params[2, 2])
-    Q_PV = valve_flux_nb(p_RV, p_AR_PUL, valve_params[3, 0], valve_params[3, 1], valve_params[3, 2])
+    Q_MV = valve_flux_nb(
+        p_LA, p_LV, valve_params[0, 0], valve_params[0, 1], valve_params[0, 2]
+    )
+    Q_AV = valve_flux_nb(
+        p_LV, p_AR_SYS, valve_params[1, 0], valve_params[1, 1], valve_params[1, 2]
+    )
+    Q_TV = valve_flux_nb(
+        p_RA, p_RV, valve_params[2, 0], valve_params[2, 1], valve_params[2, 2]
+    )
+    Q_PV = valve_flux_nb(
+        p_RV, p_AR_PUL, valve_params[3, 0], valve_params[3, 1], valve_params[3, 2]
+    )
 
     if store_var:
         out_var[0], out_var[1], out_var[2], out_var[3] = p_LA, p_LV, p_RA, p_RV
@@ -182,21 +221,56 @@ def _integrate_cardio_nb(
         t_next = (step + 1) * dt
 
         if not k1_synced:
-            _rhs_cardio_nb(t, y, k1, var, False, rr, ch_params, v0, valve_params, circ_params)
+            _rhs_cardio_nb(
+                t, y, k1, var, False, rr, ch_params, v0, valve_params, circ_params
+            )
 
         if use_rk4:
             t_half = t + half_dt
             for i in range(n_states):
                 y_tmp[i] = y[i] + half_dt * k1[i]
-            _rhs_cardio_nb(t_half, y_tmp, k2, var, False, rr, ch_params, v0, valve_params, circ_params)
+            _rhs_cardio_nb(
+                t_half,
+                y_tmp,
+                k2,
+                var,
+                False,
+                rr,
+                ch_params,
+                v0,
+                valve_params,
+                circ_params,
+            )
 
             for i in range(n_states):
                 y_tmp[i] = y[i] + half_dt * k2[i]
-            _rhs_cardio_nb(t_half, y_tmp, k3, var, False, rr, ch_params, v0, valve_params, circ_params)
+            _rhs_cardio_nb(
+                t_half,
+                y_tmp,
+                k3,
+                var,
+                False,
+                rr,
+                ch_params,
+                v0,
+                valve_params,
+                circ_params,
+            )
 
             for i in range(n_states):
                 y_tmp[i] = y[i] + dt * k3[i]
-            _rhs_cardio_nb(t_next, y_tmp, k4, var, False, rr, ch_params, v0, valve_params, circ_params)
+            _rhs_cardio_nb(
+                t_next,
+                y_tmp,
+                k4,
+                var,
+                False,
+                rr,
+                ch_params,
+                v0,
+                valve_params,
+                circ_params,
+            )
 
             for i in range(n_states):
                 y[i] += dt_6 * (k1[i] + 2.0 * k2[i] + 2.0 * k3[i] + k4[i])
@@ -205,7 +279,9 @@ def _integrate_cardio_nb(
                 y[i] += dt * k1[i]
 
         if (step + 1) % output_every_n_steps == 0:
-            _rhs_cardio_nb(t_next, y, k1, var, True, rr, ch_params, v0, valve_params, circ_params)
+            _rhs_cardio_nb(
+                t_next, y, k1, var, True, rr, ch_params, v0, valve_params, circ_params
+            )
             k1_synced = True
             times_eval[idx] = t_next
             buf_state[idx, :] = y
@@ -243,26 +319,42 @@ class MeuModeloCardiovascular(CirculationModel):
         self._nb_ch_params = np.ascontiguousarray(
             [
                 pack_blanco_params(
-                    EA=ch[k]["EA"], EB=ch[k]["EB"], tC=ch[k]["tC"],
-                    TC=ch[k]["TC"], TR=ch[k]["TR"], RR=rr,
+                    EA=ch[k]["EA"],
+                    EB=ch[k]["EB"],
+                    tC=ch[k]["tC"],
+                    TC=ch[k]["TC"],
+                    TR=ch[k]["TR"],
+                    RR=rr,
                     wrap_around=ch[k].get("wrap_around", False),
                 )
                 for k in ("LA", "LV", "RA", "RV")
             ],
             dtype=np.float64,
         )
-        self._nb_v0 = np.array([ch[k]["V0"] for k in ("LA", "LV", "RA", "RV")], dtype=np.float64)
+        self._nb_v0 = np.array(
+            [ch[k]["V0"] for k in ("LA", "LV", "RA", "RV")], dtype=np.float64
+        )
         self._nb_valve_params = np.ascontiguousarray(
-            [pack_valve_params(valves[k]["Rmin"], valves[k]["Rmax"]) for k in ("MV", "AV", "TV", "PV")],
+            [
+                pack_valve_params(valves[k]["Rmin"], valves[k]["Rmax"])
+                for k in ("MV", "AV", "TV", "PV")
+            ],
             dtype=np.float64,
         )
         self._nb_circ_params = np.array(
             [
-                1.0 / sys_p["C_AR"], 1.0 / sys_p["C_VEN"],
-                1.0 / pul_p["C_AR"], 1.0 / pul_p["C_VEN"],
-                sys_p["R_AR"], sys_p["R_VEN"], pul_p["R_AR"], pul_p["R_VEN"],
-                1.0 / sys_p["L_AR"], 1.0 / sys_p["L_VEN"],
-                1.0 / pul_p["L_AR"], 1.0 / pul_p["L_VEN"],
+                1.0 / sys_p["C_AR"],
+                1.0 / sys_p["C_VEN"],
+                1.0 / pul_p["C_AR"],
+                1.0 / pul_p["C_VEN"],
+                sys_p["R_AR"],
+                sys_p["R_VEN"],
+                pul_p["R_AR"],
+                pul_p["R_VEN"],
+                1.0 / sys_p["L_AR"],
+                1.0 / sys_p["L_VEN"],
+                1.0 / pul_p["L_AR"],
+                1.0 / pul_p["L_VEN"],
             ],
             dtype=np.float64,
         )
@@ -279,30 +371,50 @@ class MeuModeloCardiovascular(CirculationModel):
     ) -> int:
         """Despachar a integração temporal para o kernel Numba."""
         return _integrate_cardio_nb(
-            y=self.state, dy=self.dy, var=self.var,
-            total_steps=total_steps, dt=dt,
+            y=self.state,
+            dy=self.dy,
+            var=self.var,
+            total_steps=total_steps,
+            dt=dt,
             output_every_n_steps=output_every_n_steps,
             use_rk4=(method == "rk4"),
-            rr=self._nb_rr, ch_params=self._nb_ch_params, v0=self._nb_v0,
-            valve_params=self._nb_valve_params, circ_params=self._nb_circ_params,
-            times_eval=times_eval, buf_state=buf_state, buf_var=buf_var,
+            rr=self._nb_rr,
+            ch_params=self._nb_ch_params,
+            v0=self._nb_v0,
+            valve_params=self._nb_valve_params,
+            circ_params=self._nb_circ_params,
+            times_eval=times_eval,
+            buf_state=buf_state,
+            buf_var=buf_var,
         )
 
     def rhs(self, t: float, y: npt.NDArray[np.float64]) -> npt.NDArray[np.float64]:
         """Avaliar as derivadas do sistema em um instante `t`."""
         _rhs_cardio_nb(
-            t, y, self.dy, self.var, True,
-            self._nb_rr, self._nb_ch_params, self._nb_v0,
-            self._nb_valve_params, self._nb_circ_params,
+            t,
+            y,
+            self.dy,
+            self.var,
+            True,
+            self._nb_rr,
+            self._nb_ch_params,
+            self._nb_v0,
+            self._nb_valve_params,
+            self._nb_circ_params,
         )
         return self.dy
 
-    def verificar_conservacao_volume(self, history: dict[str, npt.NDArray[np.float64]]) -> float:
+    def verificar_conservacao_volume(
+        self, history: dict[str, npt.NDArray[np.float64]]
+    ) -> float:
         """Medir o desvio absoluto máximo do volume sanguíneo total ao longo da simulação."""
         sys_p = self.parameters["circulation"]["SYS"]
         pul_p = self.parameters["circulation"]["PUL"]
         v_total = (
-            history["V_LA"] + history["V_LV"] + history["V_RA"] + history["V_RV"]
+            history["V_LA"]
+            + history["V_LV"]
+            + history["V_RA"]
+            + history["V_RV"]
             + sys_p["C_AR"] * history["p_AR_SYS"]
             + sys_p["C_VEN"] * history["p_VEN_SYS"]
             + pul_p["C_AR"] * history["p_AR_PUL"]
@@ -336,7 +448,9 @@ class MeuModeloCardiovascular(CirculationModel):
 # ==============================================================================
 
 
-def _finalizar_figura(fig: plt.Figure, pasta_saida: Path, nome: str, fechar: bool) -> Path:
+def _finalizar_figura(
+    fig: plt.Figure, pasta_saida: Path, nome: str, fechar: bool
+) -> Path:
     """Ajustar layout, salvar a figura em PNG e liberar memória se necessário."""
     caminho = pasta_saida / nome
     fig.tight_layout()
@@ -347,7 +461,10 @@ def _finalizar_figura(fig: plt.Figure, pasta_saida: Path, nome: str, fechar: boo
 
 
 def plotar_pv_loops(
-    history: dict[str, npt.NDArray[np.float64]], passos_batimento: int, pasta_saida: Path, fechar: bool
+    history: dict[str, npt.NDArray[np.float64]],
+    passos_batimento: int,
+    pasta_saida: Path,
+    fechar: bool,
 ) -> Path:
     """Plotar os diagramas Pressão-Volume (PV loops) das 4 câmaras cardíacas."""
     fig, axes = plt.subplots(2, 2, figsize=(12, 9))
@@ -358,9 +475,19 @@ def plotar_pv_loops(
         (axes[1, 1], "V_RV", "p_RV", "Ventrículo Direito (RV)", "green"),
     ]
     for ax, kv, kp, titulo, cor in camaras:
-        ax.plot(history[kv], history[kp], color=cor, alpha=0.25, label="Todos os batimentos")
-        ax.plot(history[kv][-passos_batimento:], history[kp][-passos_batimento:], color=cor, lw=2, label="Último batimento")
-        ax.set(title=f"PV Loop - {titulo}", xlabel="Volume (mL)", ylabel="Pressão (mmHg)")
+        ax.plot(
+            history[kv], history[kp], color=cor, alpha=0.25, label="Todos os batimentos"
+        )
+        ax.plot(
+            history[kv][-passos_batimento:],
+            history[kp][-passos_batimento:],
+            color=cor,
+            lw=2,
+            label="Último batimento",
+        )
+        ax.set(
+            title=f"PV Loop - {titulo}", xlabel="Volume (mL)", ylabel="Pressão (mmHg)"
+        )
         ax.legend(loc="best", fontsize=8)
         ax.grid(True, linestyle=":", alpha=0.7)
     return _finalizar_figura(fig, pasta_saida, "figura1_pv_loops.png", fechar)
@@ -374,17 +501,30 @@ def plotar_sinais_tempo(
     fig, (ax_p, ax_v) = plt.subplots(2, 1, sharex=True, figsize=(12, 9))
 
     for k, cor, ls in [
-        ("p_LV", "blue", "-"), ("p_LA", "purple", "-"), ("p_RV", "green", "-"),
-        ("p_RA", "darkorange", "-"), ("p_AR_SYS", "red", "--"), ("p_AR_PUL", "teal", "--"),
+        ("p_LV", "blue", "-"),
+        ("p_LA", "purple", "-"),
+        ("p_RV", "green", "-"),
+        ("p_RA", "darkorange", "-"),
+        ("p_AR_SYS", "red", "--"),
+        ("p_AR_PUL", "teal", "--"),
     ]:
         ax_p.plot(tempo, history[k], label=k, color=cor, ls=ls)
     ax_p.set(title="Pressões ao Longo do Tempo", ylabel="Pressão (mmHg)")
     ax_p.legend(loc="upper right", ncol=3)
     ax_p.grid(True, linestyle=":", alpha=0.7)
 
-    for k, cor in [("V_LV", "blue"), ("V_LA", "purple"), ("V_RV", "green"), ("V_RA", "darkorange")]:
+    for k, cor in [
+        ("V_LV", "blue"),
+        ("V_LA", "purple"),
+        ("V_RV", "green"),
+        ("V_RA", "darkorange"),
+    ]:
         ax_v.plot(tempo, history[k], label=k, color=cor, lw=1.8)
-    ax_v.set(title="Volumes das 4 Câmaras ao Longo do Tempo", xlabel="Tempo (s)", ylabel="Volume (mL)")
+    ax_v.set(
+        title="Volumes das 4 Câmaras ao Longo do Tempo",
+        xlabel="Tempo (s)",
+        ylabel="Volume (mL)",
+    )
     ax_v.legend(loc="upper right", ncol=4)
     ax_v.grid(True, linestyle=":", alpha=0.7)
 
@@ -409,7 +549,9 @@ def plotar_volumes_individuais(
         ax.grid(True, linestyle=":", alpha=0.7)
     axes[1, 0].set_xlabel("Tempo (s)")
     axes[1, 1].set_xlabel("Tempo (s)")
-    return _finalizar_figura(fig, pasta_saida, "figura3_volumes_individuais.png", fechar)
+    return _finalizar_figura(
+        fig, pasta_saida, "figura3_volumes_individuais.png", fechar
+    )
 
 
 # ==============================================================================

@@ -21,7 +21,9 @@ try:
 except ImportError:  # pragma: no cover
     HAS_NUMBA = False
 
-    def njit(*args: Any, **kwargs: Any) -> Callable[[Callable[..., Any]], Callable[..., Any]]:
+    def njit(
+        *args: Any, **kwargs: Any
+    ) -> Callable[[Callable[..., Any]], Callable[..., Any]]:
         """Decorador substituto transparente quando o Numba não está instalado.
 
         Definição:
@@ -63,11 +65,15 @@ def pack_blanco_params(
         pronto para consumo direto pelos kernels `@njit`.
     """
     if TC <= 0.0 or TR <= 0.0 or RR <= 0.0:
-        raise ValueError(f"TC, TR e RR devem ser positivos (recebido: {TC}, {TR}, {RR}).")
+        raise ValueError(
+            f"TC, TR e RR devem ser positivos (recebido: {TC}, {TR}, {RR})."
+        )
 
     fim_ativo = TC + TR
     if wrap_around and fim_ativo > RR:
-        raise ValueError(f"TC + TR ({fim_ativo:.4f} s) excede o período RR ({RR:.4f} s).")
+        raise ValueError(
+            f"TC + TR ({fim_ativo:.4f} s) excede o período RR ({RR:.4f} s)."
+        )
     if not wrap_around and tC >= RR:
         logger.warning(
             "tC (%.4f s) >= RR (%.4f s): câmara permanecerá passiva (EB = %.4f).",

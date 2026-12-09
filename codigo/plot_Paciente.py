@@ -52,7 +52,9 @@ def carregar_dados_paciente(caminho_arquivo: str | Path) -> dict[str, Any]:
     """Carregar o JSON clínico do paciente a partir de caminho relativo ou absoluto."""
     caminho_completo = resolver_caminho(caminho_arquivo)
     if not caminho_completo.is_file():
-        raise FileNotFoundError(f"Arquivo de paciente não encontrado: '{caminho_completo}'")
+        raise FileNotFoundError(
+            f"Arquivo de paciente não encontrado: '{caminho_completo}'"
+        )
 
     with open(caminho_completo, "r", encoding="utf-8") as f:
         return json.load(f)
@@ -81,9 +83,23 @@ def gerar_grafico_volume(
     )
 
     if edv is not None:
-        ax.axhline(edv, color="tab:blue", ls="--", lw=1.2, alpha=0.8, label=f"EDV ({edv:.2f} mL)")
+        ax.axhline(
+            edv,
+            color="tab:blue",
+            ls="--",
+            lw=1.2,
+            alpha=0.8,
+            label=f"EDV ({edv:.2f} mL)",
+        )
     if esv is not None:
-        ax.axhline(esv, color="tab:red", ls="--", lw=1.2, alpha=0.8, label=f"ESV ({esv:.2f} mL)")
+        ax.axhline(
+            esv,
+            color="tab:red",
+            ls="--",
+            lw=1.2,
+            alpha=0.8,
+            label=f"ESV ({esv:.2f} mL)",
+        )
 
     ax.set(
         title=f"Paciente {paciente_id} - Volume x Tempo",

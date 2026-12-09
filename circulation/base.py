@@ -262,7 +262,9 @@ class CirculationModel(ABC):
 
         if dt_eval is None or dt_eval < dt:
             if dt_eval is not None and dt_eval < dt:
-                logger.warning("dt_eval (%g) < dt (%g); ajustando dt_eval = dt.", dt_eval, dt)
+                logger.warning(
+                    "dt_eval (%g) < dt (%g); ajustando dt_eval = dt.", dt_eval, dt
+                )
             dt_eval = dt
 
         if reset_state:

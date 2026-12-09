@@ -123,8 +123,17 @@ def rhs_numba(
 
 @njit(cache=True)
 def _passo_rk4(
-    t: float, dt: float, y: np.ndarray, p: np.ndarray, v_log: np.ndarray, RR: float,
-    k1: np.ndarray, k2: np.ndarray, k3: np.ndarray, k4: np.ndarray, y_tmp: np.ndarray,
+    t: float,
+    dt: float,
+    y: np.ndarray,
+    p: np.ndarray,
+    v_log: np.ndarray,
+    RR: float,
+    k1: np.ndarray,
+    k2: np.ndarray,
+    k3: np.ndarray,
+    k4: np.ndarray,
+    y_tmp: np.ndarray,
 ) -> None:
     """Avançar o vetor de estado `y` em um incremento `dt` via RK4 in-place.
 
@@ -154,7 +163,12 @@ def _passo_rk4(
 
 @njit(cache=True)
 def _integrar_rk4(
-    y0: np.ndarray, p: np.ndarray, hr: float, num_beats: int, dt: float, apenas_ultimo: bool
+    y0: np.ndarray,
+    p: np.ndarray,
+    hr: float,
+    num_beats: int,
+    dt: float,
+    apenas_ultimo: bool,
 ) -> tuple[np.ndarray, np.ndarray, bool]:
     """Simular `num_beats` ciclos cardíacos e extrair a trajetória de volume `V_LV`.
 
@@ -232,8 +246,15 @@ def integrar_completo_rk4(
 
 @njit(cache=True)
 def calcular_residuos_rk4(
-    x_full: np.ndarray, ic_base: np.ndarray, tp: np.ndarray, vp: np.ndarray,
-    hr: float, t_shift: float, vol_scale: float, num_beats: int, dt: float,
+    x_full: np.ndarray,
+    ic_base: np.ndarray,
+    tp: np.ndarray,
+    vp: np.ndarray,
+    hr: float,
+    t_shift: float,
+    vol_scale: float,
+    num_beats: int,
+    dt: float,
 ) -> tuple[np.ndarray, bool]:
     """Calcular o vetor de diferenças ponto a ponto `(V_modelo - V_paciente)`.
 
@@ -266,8 +287,15 @@ def calcular_residuos_rk4(
 
 @njit(cache=True)
 def avaliar_erro_l2_rk4(
-    x_full: np.ndarray, ic_base: np.ndarray, tp: np.ndarray, vp: np.ndarray,
-    hr: float, t_shift: float, vol_scale: float, num_beats: int, dt: float,
+    x_full: np.ndarray,
+    ic_base: np.ndarray,
+    tp: np.ndarray,
+    vp: np.ndarray,
+    hr: float,
+    t_shift: float,
+    vol_scale: float,
+    num_beats: int,
+    dt: float,
 ) -> float:
     """Calcular a norma euclidiana (L2) do erro entre modelo e paciente.
 
@@ -288,9 +316,15 @@ def avaliar_erro_l2_rk4(
 
 @njit(parallel=True, cache=True)
 def avaliar_lote_de_rk4(
-    pop_matrix: np.ndarray, vals_default: np.ndarray, idx_ativos: np.ndarray,
-    ic_base: np.ndarray, tp: np.ndarray, vp: np.ndarray,
-    hr: float, num_beats: int, dt: float,
+    pop_matrix: np.ndarray,
+    vals_default: np.ndarray,
+    idx_ativos: np.ndarray,
+    ic_base: np.ndarray,
+    tp: np.ndarray,
+    vp: np.ndarray,
+    hr: float,
+    num_beats: int,
+    dt: float,
 ) -> np.ndarray:
     """Avaliar em paralelo toda uma geração da Evolução Diferencial (`prange`).
 
@@ -307,8 +341,15 @@ def avaliar_lote_de_rk4(
         for j in range(n_ativos):
             x_full[idx_ativos[j]] = pop_matrix[j, k]
         erro = avaliar_erro_l2_rk4(
-            x_full, ic_base, tp, vp, hr, pop_matrix[n_ativos, k], pop_matrix[n_ativos + 1, k],
-            num_beats, dt,
+            x_full,
+            ic_base,
+            tp,
+            vp,
+            hr,
+            pop_matrix[n_ativos, k],
+            pop_matrix[n_ativos + 1, k],
+            num_beats,
+            dt,
         )
         erros[k] = 1e6 if not math.isfinite(erro) else erro
 
@@ -317,8 +358,15 @@ def avaliar_lote_de_rk4(
 
 @njit(parallel=True, cache=True)
 def avaliar_lote_sobol_rk4(
-    param_matrix: np.ndarray, ic_base: np.ndarray, tp: np.ndarray, vp: np.ndarray,
-    hr: float, t_shift: float, vol_scale: float, num_beats: int, dt: float,
+    param_matrix: np.ndarray,
+    ic_base: np.ndarray,
+    tp: np.ndarray,
+    vp: np.ndarray,
+    hr: float,
+    t_shift: float,
+    vol_scale: float,
+    num_beats: int,
+    dt: float,
 ) -> np.ndarray:
     """Avaliar em paralelo milhares de amostras da análise de Sobol (`prange`).
 
