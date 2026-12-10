@@ -2,10 +2,10 @@
   "paciente_id": "A",
   "arquivo_dados": "paciente_A.json",
   "HR_Hz": 1.0949775518799247,
-  "erro_L2": 17.879021512869286,
-  "RMSE_mL": 2.3081717521942293,
-  "t_shift": 0.11823483644718967,
-  "vol_scale": 1.1230955118290962,
+  "erro_L2": 32.64236349918451,
+  "RMSE_mL": 4.214111007106349,
+  "t_shift": 0.023930521691676407,
+  "vol_scale": 0.7500000000001682,
   "corte_inicio_dados": 0.1,
   "corte_fim_dados": 0.2,
   "peso_platos": 3.5,
@@ -15,18 +15,13 @@
   "NUM_BEATS": 10,
   "DT": 0.001,
   "N_SOBOL": 256,
-  "num_parametros_sobol": 10,
+  "num_parametros_sobol": 5,
   "parametros_mais_influentes": [
     "chambers.LV.V0",
     "chambers.LV.EA",
     "chambers.LV.TC",
     "chambers.LV.TR",
-    "circulation.SYS.R_AR",
-    "chambers.LV.tC",
-    "circulation.SYS.R_VEN",
-    "chambers.LV.EB",
-    "circulation.PUL.L_VEN",
-    "circulation.SYS.C_AR"
+    "circulation.SYS.R_AR"
   ],
   "ranking_sobol_top": [
     {
@@ -68,46 +63,6 @@
       "S1_conf": 0.04445941441929943,
       "ST": 0.06959650830275313,
       "ST_conf": 0.011934276550415407
-    },
-    {
-      "posicao": 6,
-      "parametro": "chambers.LV.tC",
-      "S1": 0.04410072522492429,
-      "S1_conf": 0.03576242471742204,
-      "ST": 0.05877087978335073,
-      "ST_conf": 0.013477565147457342
-    },
-    {
-      "posicao": 7,
-      "parametro": "circulation.SYS.R_VEN",
-      "S1": 0.021421990741234107,
-      "S1_conf": 0.02402161346150907,
-      "ST": 0.023310532209366793,
-      "ST_conf": 0.0052157525033645295
-    },
-    {
-      "posicao": 8,
-      "parametro": "chambers.LV.EB",
-      "S1": -0.010901728481209223,
-      "S1_conf": 0.02203787957324303,
-      "ST": 0.01458538039816827,
-      "ST_conf": 0.0039038462775015503
-    },
-    {
-      "posicao": 9,
-      "parametro": "circulation.PUL.L_VEN",
-      "S1": 0.014882840261586311,
-      "S1_conf": 0.018452117691457565,
-      "ST": 0.013886359653854532,
-      "ST_conf": 0.0032584336516721605
-    },
-    {
-      "posicao": 10,
-      "parametro": "circulation.SYS.C_AR",
-      "S1": -0.0017937033724887488,
-      "S1_conf": 0.012809668824405585,
-      "ST": 0.006335970909509283,
-      "ST_conf": 0.001114290201321203
     }
   ],
   "pontos_totais": 85,
@@ -119,12 +74,12 @@
     "chambers.LA.TR": 0.17,
     "chambers.LA.tC": 0.9,
     "chambers.LA.V0": 4.0,
-    "chambers.LV.EA": 1.1205000019738556,
-    "chambers.LV.EB": 0.4156775822284899,
-    "chambers.LV.TC": 0.20333387639131872,
+    "chambers.LV.EA": 1.1205000000000003,
+    "chambers.LV.EB": 0.17,
+    "chambers.LV.TC": 0.17999806436251603,
     "chambers.LV.TR": 0.24000000000000002,
-    "chambers.LV.tC": 0.21776295186710246,
-    "chambers.LV.V0": 56.87317601263421,
+    "chambers.LV.tC": 0.1,
+    "chambers.LV.V0": 39.74488173874919,
     "chambers.RA.EA": 0.06,
     "chambers.RA.EB": 0.07,
     "chambers.RA.TC": 0.17,
@@ -145,9 +100,9 @@
     "valves.TV.Rmax": 75006.2,
     "valves.PV.Rmin": 0.0075,
     "valves.PV.Rmax": 75006.2,
-    "circulation.SYS.R_AR": 0.36650000058631443,
-    "circulation.SYS.C_AR": 1.5029831087509538,
-    "circulation.SYS.R_VEN": 0.16000052643128232,
+    "circulation.SYS.R_AR": 0.6461866709635343,
+    "circulation.SYS.C_AR": 1.372,
+    "circulation.SYS.R_VEN": 0.32,
     "circulation.SYS.C_VEN": 11.363,
     "circulation.SYS.L_AR": 0.005,
     "circulation.SYS.L_VEN": 0.0005,
@@ -156,6 +111,6 @@
     "circulation.PUL.R_VEN": 0.0015,
     "circulation.PUL.C_VEN": 16.0,
     "circulation.PUL.L_AR": 0.0005,
-    "circulation.PUL.L_VEN": 0.0006357822966329612
+    "circulation.PUL.L_VEN": 0.0005
   }
 }
