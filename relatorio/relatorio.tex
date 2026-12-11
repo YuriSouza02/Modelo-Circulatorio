@@ -1,0 +1,399 @@
+\documentclass[11pt, a4paper]{article}
+
+\usepackage[utf8]{inputenc}
+\usepackage[T1]{fontenc}
+\usepackage[portuguese]{babel}
+\usepackage{graphicx}
+\usepackage{geometry}
+\usepackage{amsmath}
+\usepackage{indentfirst}
+\usepackage{setspace}
+\usepackage{microtype}
+\usepackage{fancyhdr}
+\usepackage{xcolor}
+\usepackage[
+    colorlinks=true,
+    linkcolor=blue,
+    citecolor=blue,
+    urlcolor=blue
+]{hyperref}
+\usepackage{lmodern}
+
+% Comando para destacar referências clicáveis em azul e negrito
+\newcommand{\linkref}[2]{\hyperref[#1]{\textbf{#2~\ref*{#1}}}}
+
+% Destaca as citações bibliográficas em azul e negrito
+\let\oldcite\cite
+\renewcommand{\cite}[1]{\textbf{\oldcite{#1}}}
+
+\geometry{
+    top=2.8cm,
+    bottom=2.2cm,
+    left=2cm,
+    right=2cm,
+    headheight=36pt,
+    headsep=0.4cm,
+    footskip=0.8cm
+}
+
+\setlength{\columnsep}{0.6cm}
+\setstretch{1.15}
+
+% ==============================================================================
+% CONFIGURAÇÃO DE CABEÇALHO E RODAPÉ
+% ==============================================================================
+\pagestyle{fancy}
+\fancyhf{}
+
+% Topo (Cabeçalho)
+\fancyhead[L]{\raisebox{-0.15\height}{\includegraphics[height=0.75cm]{imagens/ufjf.png}\hspace{0.25cm}\includegraphics[height=0.75cm]{imagens/dcc.png}}}
+\fancyhead[R]{\small \textbf{Universidade Federal de Juiz de Fora} \\ \footnotesize \textit{Relatório Geral: Hemodinâmica}}
+
+% Fundo (Rodapé)
+\fancyfoot[L]{\footnotesize Yuri Alexsander Sudre Almeida Souza}
+\fancyfoot[R]{\footnotesize Página \thepage}
+
+\renewcommand{\headrulewidth}{0.4pt}
+\renewcommand{\footrulewidth}{0.4pt}
+
+% Garante o mesmo estilo caso alguma página utilize o estilo plain
+\fancypagestyle{plain}{
+    \fancyhf{}
+    \fancyhead[L]{\raisebox{-0.15\height}{\includegraphics[height=0.75cm]{imagens/ufjf.png}\hspace{0.25cm}\includegraphics[height=0.75cm]{imagens/dcc.png}}}
+    \fancyhead[R]{\small \textbf{Universidade Federal de Juiz de Fora} \\ \footnotesize \textit{Relatório Geral: Hemodinâmica}}
+    \fancyfoot[L]{\footnotesize Yuri Alexsander Sudre Almeida Souza}
+    \fancyfoot[R]{\footnotesize Página \thepage}
+    \renewcommand{\headrulewidth}{0.4pt}
+    \renewcommand{\footrulewidth}{0.4pt}
+}
+
+\begin{document}
+
+% ==============================================================================
+% CAPA (1 COLUNA - SEM CABEÇALHO/RODAPÉ)
+% ==============================================================================
+\begin{titlepage}
+    \centering
+    
+    \vspace*{1cm}
+    \includegraphics[height=2.2cm]{imagens/ufjf.png}\hspace{1.2cm}\includegraphics[height=2.2cm]{imagens/dcc.png}
+    
+    \vspace{0.8cm}
+    {\large \textbf{UNIVERSIDADE FEDERAL DE JUIZ DE FORA}}\\[0.15cm]
+    {\normalsize \textbf{DEPARTAMENTO DE CIÊNCIA DA COMPUTAÇÃO}}\\[0.8cm]
+    {\large \textbf{Yuri Alexsander Sudre Almeida Souza}}
+    
+    \vspace{3cm}
+    {\LARGE \textbf{Relatório Geral: Hemodinâmica}}
+    
+    \vspace{3cm}
+    \hfill
+    \begin{minipage}{0.43\textwidth}
+        \textbf{Orientador:} Prof. Dr. Joventino de Oliveira Campos
+    \end{minipage}
+    
+    \vfill
+    {\normalsize Juiz de Fora -- MG\\ 2026}
+\end{titlepage}
+
+% ==============================================================================
+% ÍNDICES (1 COLUNA)
+% ==============================================================================
+\pagenumbering{roman}
+
+\tableofcontents
+\newpage
+
+% ==============================================================================
+% CONTEÚDO PRINCIPAL (2 COLUNAS)
+% ==============================================================================
+\twocolumn
+\pagenumbering{arabic}
+
+\section{Introdução}
+
+A avaliação da função cardíaca na prática clínica frequentemente recorre a fórmulas simplificadas que subestimam a complexidade real do miocárdio por desconsiderarem a interação dinâmica entre as quatro câmaras cardíacas e a rede vascular. Para superar essa limitação, a modelagem matemática investigar a hemodinâmica considerando o coração acoplado a um sistema circulatório fechado, dando origem aos modelos de parâmetros concentrados (0D).
+
+Apesar do rigor fisiológico dessas formulações, sua aplicação a cenários individualizados (\textit{patient-specific}) enfrenta o desafio de determinar dezenas de parâmetros biofísicos internos que variam entre indivíduos e não são mensuráveis diretamente \textit{in vivo}. Este trabalho busca preencher a lacuna entre a formulação teórica de um modelo circulatório fechado e sua calibração feita de forma eficiente para pacientes reais, combinando a formulação hemodinâmica de Regazzoni et al.~\cite{regazzoni2020} com técnicas de aceleração computacional, análise de sensibilidade global e otimização evolutiva.
+
+\section{Modelo Hemodinâmico de Regazzoni}
+
+A abordagem proposta por Regazzoni et al.~\cite{regazzoni2020} consiste em uma estrutura mecânica, eletrica e hidraulica integrada para simular o funcionamento do coração humano, unindo uma representação tridimensional (3D) do ventrículo esquerdo a um modelo de parâmetros concentrados (0D) em malha fechada que descreve todo o sistema circulatório. Enquanto a parcela 3D captura a propagação elétrica, a contração muscular e a deformação mecânica do tecido cardíaco, o circuito 0D representa as demais câmaras cardíacas, as válvulas e as circulações sistêmica e pulmonar por meio de analogias hidráulicas e elétricas. Esse acoplamento garante que o fluxo sanguíneo retroalimente continuamente todo o circuito ao longo do batimento, reproduzindo o comportamento hemodinâmico global do organismo.
+
+Como resultado dessa formulação, o sistema obedece rigorosamente à conservação da massa e da energia mecânica, possibilitando acompanhar a redistribuição do volume sanguíneo nos compartimentos, bem como quantificar o trabalho produzido pelo miocárdio e a energia armazenada ou dissipada nas válvulas e nos vasos sanguíneos durante o ciclo cardíaco. Na prática, essa capacidade transforma o modelo em uma ferramenta não invasiva para investigar a dinâmica cardiovascular e validar estimativas clínicas de trabalho cardíaco.
+
+As \hyperref[fig:regazzoni_pla]{\textbf{Figuras~\ref*{fig:regazzoni_pla}}} a~\hyperref[fig:regazzoni_vlv_vla]{\textbf{\ref*{fig:regazzoni_vlv_vla}}} apresentam a resposta hemodinâmica obtida pela simulação do modelo de referência ao longo de dez ciclos cardíacos --- intervalo necessário para atingir o regime permanente --- ilustrando a evolução das pressões, dos volumes das câmaras esquerdas e o laço pressão-volume (PV \textit{loop}).
+
+\section{Método de Sobol}
+
+O \textbf{método de Sobol}~\cite{sobol2001global} é uma técnica de análise de sensibilidade global baseada na decomposição da variância, utilizada para explorar sistematicamente o espaço de parâmetros de modelos matemáticos e computacionais. O método avalia o quanto a variação em cada parâmetro de entrada contribui para a variância total observada em uma saída de interesse (como uma métrica de erro ou uma resposta física do sistema), percorrendo simultaneamente todo o domínio viável em vez de restringir-se a perturbações locais em torno de um ponto nominal.
+
+Para cada parâmetro, a análise fornece dois indicadores principais: o índice de primeira ordem ($S_1$), que quantifica o efeito isolado da variável sobre a resposta avaliada, e o índice de efeito total ($S_T$), que engloba tanto sua influência direta quanto todas as interações não lineares com os demais parâmetros do sistema. Ao ranquear as variáveis com base nesses índices, torna-se possível fixar parâmetros de impacto desprezível em valores nominais, reduzindo a dimensionalidade do problema e concentrando o esforço computacional apenas nos fatores que efetivamente governam o comportamento do modelo.
+
+\section{Evolução Diferencial}
+
+O \textbf{Algoritmo de Evolução Diferencial} (\textit{Differential Evolution} -- DE)~\cite{storn1997differential} é um método meta-heurístico de otimização global baseado em população, empregado para encontrar conjuntos ótimos de parâmetros em problemas contínuos e não lineares sem depender do cálculo de derivadas. Essa característica o torna especialmente adequado para o ajuste de simulações computacionais complexas, nas quais a função objetivo pode apresentar múltiplos mínimos locais ou comportamento não diferenciável.
+
+Em problemas inversos e de calibração de modelos, o algoritmo atua evoluindo iterativamente uma população de soluções candidatas sobre o espaço de busca definido, ajustando os parâmetros livres do sistema de modo a minimizar uma função objetivo --- tipicamente definida por uma métrica de discrepância entre os resultados simulados e dados experimentais ou de referência.
+
+\section{Aceleração Computacional com Numba}
+
+Tarefas computacionais intensivas --- como análises de sensibilidade global, simulações de Monte Carlo e otimizações multiparamétricas --- frequentemente exigem dezenas de milhares de avaliações repetidas de modelos numéricos, como a integração de sistemas de equações diferenciais ordinárias (EDOs). Para viabilizar esse volume de execuções e superar a limitação de desempenho do Python em laços intensivos sem a necessidade de reescrever o código em linguagens de baixo nível, utiliza-se o \textbf{Numba}~\cite{lam2015numba}, um compilador \textit{Just-In-Time} (JIT) de código aberto voltado para computação científica.
+
+Por meio da infraestrutura LLVM, o Numba traduz funções escritas em Python e operações da biblioteca NumPy diretamente para código de máquina nativo em tempo de execução, alcançando desempenho comparável ao de linguagens compiladas como C e Fortran. Na prática, a ferramenta elimina a sobrecarga (\textit{overhead}) da tipagem dinâmica, acelera integradores numéricos e rotinas matemáticas iterativas, simplifica a paralelização em lote entre os núcleos do processador e armazena o código compilado em disco (\textit{cache}), evitando recompilações nas execuções subsequentes.
+
+\section{Metodologia}
+
+Para aplicar as ferramentas apresentadas anteriormente à personalização do sistema cardiovascular, este trabalho foi estruturado em um \textit{pipeline} de quatro etapas:
+
+\begin{enumerate}
+    \item \textbf{Reestruturação do modelo de Regazzoni:} Inicialmente, a formulação eletromecânica acoplada (3D-0D) original~\cite{regazzoni2020} foi simplificada removendo-se a malha tridimensional de elementos finitos do ventrículo esquerdo, mantendo exclusivamente o circuito hidráulico de parâmetros concentrados (0D) em malha fechada (composto pelas quatro câmaras cardíacas, quatro válvulas e circulações sistêmica e pulmonar). A partir das condições iniciais nominais fixas, isolando-se apenas o $10^\circ$ batimento para garantir que a análise ocorra já em regime permanente.
+
+    \item \textbf{Seleção dos 5 parâmetros mais influentes com Sobol:} Dado o exame de um paciente real, aplica-se o \textbf{método de Sobol}~\cite{sobol2001global} para explorar o espaço dos parâmetros biofísicos do circuito 0D. Á saída de interesse avaliada pela análise de sensibilidade é o Erro Relativo Médio (RME) calculado entre a curva clínica de volume ventricular esquerdo ($\mathbf{V}_{\text{LV}}^{\text{pac}}$) e a curva do $10^\circ$ batimento gerada pelo modelo reestruturado. Com base nos índices de efeito total ($S_T$) e de primeira ordem ($S_1$), selecionam-se os cinco parâmetros de maior impacto para compor o vetor de calibração $\boldsymbol{\theta} = (\theta_1, \dots, \theta_5)$, enquanto os demais parâmetros são mantidos fixos em seus valores nominais.
+
+    \item \textbf{Ajuste da curva ventricular com Evolução Diferencial:} Por fim, o \textbf{Algoritmo de Evolução Diferencial}~\cite{storn1997differential} foi empregado para calibrar exclusivamente os cinco parâmetros selecionados ($\boldsymbol{\theta}$) para cada paciente, mantendo fixos os demais parâmetros biofísicos em seus valores nominais. A partir de uma população de vetores candidatos, o algoritmo evolui as soluções iterativamente de modo a minimizar a discrepância entre o volume ventricular esquerdo simulado no $10^\circ$ ciclo ($\mathbf{V}_{\text{LV}}^{\text{sim}}(\boldsymbol{\theta})$) e os dados clínicos de referência ($\mathbf{V}_{\text{LV}}^{\text{pac}}$), formulada pela minimização do Erro Quadrático Médio (\textit{Mean Squared Error} -- MSE):
+    \begin{equation}
+    E(\boldsymbol{\theta}) = \frac{1}{N} \left\| \mathbf{V}_{\text{LV}}^{\text{sim}}(\boldsymbol{\theta}) - \mathbf{V}_{\text{LV}}^{\text{pac}} \right\|_2^2,
+    \end{equation}
+    onde $N$ representa o número de pontos discretizados no tempo ao longo do batimento.
+
+    \item \textbf{Otimização computacional com Numba:} O compilador \textbf{Numba}~\cite{lam2015numba} foi utilizado para traduzir as funções em Python e NumPy responsáveis pelo cálculo das derivadas do sistema (elastâncias variantes no tempo, resistências valvares e fluxos entre compartimentos) e o laço de integração temporal diretamente para código de máquina nativo via compilação \textit{Just-In-Time} (JIT).
+\end{enumerate}
+
+\section{Resultados}
+
+Nesta seção são apresentados os resultados obtidos ao longo das etapas do \textit{pipeline} proposto.
+
+\subsection{Comparação de Desempenho Computacional}
+
+Para mensurar o impacto da reestruturação do modelo e da compilação com Numba, o simulador hemodinâmico completo (integrado ao longo de dez ciclos cardíacos até o regime permanente) foi executado $100$ vezes consecutivas para cada abordagem. A \linkref{tab:tempo_numba}{Tabela} apresenta os tempos total, mínimo, máximo e médio obtidos, bem como o fator de aceleração (\textit{speedup}) alcançado.
+
+\begin{table}[h]
+    \centering
+    \caption{Desempenho computacional em $100$ execuções completas do modelo hemodinâmico.}
+    \label{tab:tempo_numba}
+    \renewcommand{\arraystretch}{1.2}
+    \resizebox{\columnwidth}{!}{%
+    \begin{tabular}{lcccc}
+        \hline
+        \textbf{Modelo} & \textbf{Total (s)} & \textbf{Mín. / Máx. (s)} & \textbf{Médio (s)} & \textbf{\textit{Speedup}} \\
+        \hline
+        Regazzoni (Antigo) & $912,6280$ & $9,0441$ / $9,2474$ & $9,1263$ & $1,0\times$ \\
+        Modelo Novo (Numba) & $2,2407$ & $0,0177$ / $0,3216$ & $0,0224$ & $407,3\times$ \\
+        \hline
+    \end{tabular}%
+    }
+\end{table}
+
+Os resultados demonstram uma redução drástica no custo computacional de $407,3\times$. Observa-se ainda que o tempo máximo registrado no modelo reestruturado ($0,3216\text{ s}$) corresponde à primeira execução, na qual ocorre o \textit{overhead} inicial de compilação \textit{Just-In-Time} (JIT); nas chamadas subsequentes, o tempo por simulação estabiliza-se próximo ao mínimo de $0,0177\text{ s}$ ($17,7\text{ ms}$), atingindo uma aceleração superior de até $515\times$ em regime permanente de execução.
+
+\subsection{Fidelidade do Modelo Reestruturado}
+
+Antes de iniciar a análise de sensibilidade e a calibração, o modelo 0D reestruturado foi comparado à formulação original de Regazzoni et al.~\cite{regazzoni2020} sob o mesmo conjunto nominal de parâmetros. As simulações foram conduzidas ao longo de $10$ batimentos ($8,0\text{ s}$ para uma frequência cardíaca $\text{HR} = 1,25\text{ Hz}$).
+
+Conforme ilustrado nas \hyperref[fig:fidelidade_sinais]{\textbf{Figuras~\ref*{fig:fidelidade_sinais}}} e~\hyperref[fig:fidelidade_pv]{\textbf{\ref*{fig:fidelidade_pv}}}, as séries temporais de pressão e volume e os laços pressão-volume (PV \textit{loops}) --- tanto ao longo dos dez ciclos quanto no último batimento em regime permanente --- apresentam sobreposição completa entre as duas implementações, confirmando a equivalência matemática e fisiológica do modelo reestruturado.
+
+A \linkref{tab:variaveis_estado}{Tabela} resume as variáveis hemodinâmicas monitoradas na validação, enquanto a \linkref{tab:parametros_modelo}{Tabela} detalha os parâmetros biofísicos que governam o circuito fechado --- abrangendo a frequência cardíaca, as quatro câmaras cardíacas ($\text{LA}$, $\text{LV}$, $\text{RA}$, $\text{RV}$), as quatro válvulas ($\text{MV}$, $\text{AV}$, $\text{TV}$, $\text{PV}$) e as circulações sistêmica ($\text{SYS}$) e pulmonar ($\text{PUL}$).
+
+\begin{table}[h]
+    \centering
+    \caption{Variáveis de estado monitoradas na validação do modelo hemodinâmico.}
+    \label{tab:variaveis_estado}
+    \renewcommand{\arraystretch}{1.2}
+    \resizebox{\columnwidth}{!}{%
+    \begin{tabular}{ll}
+        \hline
+        \textbf{Variável} & \textbf{Descrição Fisiológica e Unidade} \\
+        \hline
+        $p_{\text{LV}}$ & Pressão ventricular esquerda ($\text{mmHg}$) \\
+        $p_{\text{LA}}$ & Pressão atrial esquerda ($\text{mmHg}$) \\
+        $p_{\text{AR,SYS}}$ & Pressão arterial sistêmica ($\text{mmHg}$) \\
+        $V_{\text{LV}}$ & Volume ventricular esquerdo ($\text{mL}$) \\
+        $V_{\text{LA}}$ & Volume atrial esquerdo ($\text{mL}$) \\
+        \hline
+    \end{tabular}%
+    }
+\end{table}
+
+\begin{table}[h]
+    \centering
+    \caption{Parâmetros biofísicos do modelo hemodinâmico 0D e seus valores nominais.}
+    \label{tab:parametros_modelo}
+    \renewcommand{\arraystretch}{1.2}
+    \resizebox{\columnwidth}{!}{%
+    \begin{tabular}{lll}
+        \hline
+        \textbf{Parâmetro} & \textbf{Descrição (Unidade)} & \textbf{Valores Nominais} \\
+        \hline
+        $\text{HR}$ & Frequência cardíaca ($\text{Hz}$) & $1,25$ \\
+        \hline
+        \multicolumn{3}{l}{\textit{Câmaras Cardíacas ($\text{LA}$ / $\text{LV}$ / $\text{RA}$ / $\text{RV}$)}} \\
+        $E_A$ & Elastância ativa ($\text{mmHg/mL}$) & $0,07$ / $4,482$ / $0,06$ / $0,20$ \\
+        $E_B$ & Elastância passiva ($\text{mmHg/mL}$) & $0,18$ / $0,17$ / $0,07$ / $0,029$ \\
+        $T_C$ & Duração da contração ($\text{s}$) & $0,17$ / $0,25$ / $0,17$ / $0,25$ \\
+        $T_R$ & Duração do relaxamento ($\text{s}$) & $0,17$ / $0,40$ / $0,17$ / $0,40$ \\
+        $t_C$ & Início da contração ($\text{s}$) & $0,90$ / $0,10$ / $0,90$ / $0,10$ \\
+        $V_0$ & Volume não tensionado ($\text{mL}$) & $4,0$ / $42,0$ / $4,0$ / $16,0$ \\
+        \hline
+        \multicolumn{3}{l}{\textit{Válvulas ($\text{MV}$, $\text{AV}$, $\text{TV}$, $\text{PV}$)}} \\
+        $R_{\min}$ & Resistência aberta ($\text{mmHg}\cdot\text{s/mL}$) & $0,0075$ (todas) \\
+        $R_{\max}$ & Resistência fechada ($\text{mmHg}\cdot\text{s/mL}$) & $75006,2$ (todas) \\
+        \hline
+        \multicolumn{3}{l}{\textit{Circulação ($\text{SYS}$ / $\text{PUL}$)}} \\
+        $R_{\text{AR}}$ & Resistência arterial ($\text{mmHg}\cdot\text{s/mL}$) & $0,733$ / $0,046$ \\
+        $C_{\text{AR}}$ & Complacência arterial ($\text{mL/mmHg}$) & $1,372$ / $20,0$ \\
+        $R_{\text{VEN}}$ & Resistência venosa ($\text{mmHg}\cdot\text{s/mL}$) & $0,32$ / $0,0015$ \\
+        $C_{\text{VEN}}$ & Complacência venosa ($\text{mL/mmHg}$) & $11,363$ / $16,0$ \\
+        $L_{\text{AR}}$ & Inertância arterial ($\text{mmHg}\cdot\text{s}^2\text{/mL}$) & $0,005$ / $0,0005$ \\
+        $L_{\text{VEN}}$ & Inertância venosa ($\text{mmHg}\cdot\text{s}^2\text{/mL}$) & $0,0005$ / $0,0005$ \\
+        \hline
+    \end{tabular}%
+    }
+\end{table}
+
+\subsection{Pré-processamento e Limpeza dos Dados Clínicos}
+
+Dados os dados reais de pacientes, observou-se que os trechos inicial e final da série temporal do volume ventricular esquerdo medido ($V_{\text{LV}}^{\text{pac}}$) costumam apresentar irregularidades. Para contornar esse problema, aplicou-se um recorte na série temporal de cada exame, descartando-se uma fração inicial de $X\%$ e uma fração final de $Y\%$ dos dados coletados. Como o nível de ruído nas extremidades varia conforme o exame, os percentuais $X$ e $Y$ são definidos manualmente paciente a paciente.
+
+\subsection{Seleção de Parâmetros e Ajuste da Curva do Paciente}
+
+Para validar o \textit{pipeline} de calibração em dados clínicos reais, selecionou-se o conjunto real de dados identificado como \textbf{Paciente A}. A \linkref{fig:curva_bruta_paciente}{Figura} apresenta a curva bruta completa coletada desse exame, evidenciando o volume diastólico final ($\text{EDV} = 149,77\text{ mL}$), o volume sistólico final ($\text{ESV} = 84,83\text{ mL}$) e as oscilações presentes nas extremidades da aquisição. Na etapa de pré-processamento, descartaram-se $10\%$ dos pontos iniciais e $20\%$ dos pontos finais para remover essas instabilidades de borda, preservando $60$ dos $85$ pontos temporais originais.
+
+Sobre a série limpa, a análise de sensibilidade global de Sobol ($N = 256$ amostras base) identificou os cinco parâmetros biofísicos de maior impacto sobre a discrepância do volume ventricular esquerdo. Conforme detalhado na \linkref{tab:sobol_top5}{Tabela}, quatro desses parâmetros governam diretamente a mecânica e o ciclo temporal do ventrículo esquerdo ($V_{0,\text{LV}}$, $E_{A,\text{LV}}$, $T_{C,\text{LV}}$ e $T_{R,\text{LV}}$), enquanto o quinto corresponde à resistência arterial sistêmica ($R_{\text{AR,SYS}}$), responsável pela pós-carga imposta à ejeção ventricular.
+
+\begin{table}[h]
+    \centering
+    \caption{Os cinco parâmetros mais influentes identificados pelo método de Sobol e seus valores ajustados para o Paciente A.}
+    \label{tab:sobol_top5}
+    \renewcommand{\arraystretch}{1.2}
+    \resizebox{\columnwidth}{!}{%
+    \begin{tabular}{llccc}
+        \hline
+        \textbf{Parâm.} & \textbf{Significado (Unidade)} & $S_1$ & $S_T$ & \textbf{Valor Ajustado} \\
+        \hline
+        $\theta_1$ ($V_{0,\text{LV}}$) & Volume não tensionado do VE ($\text{mL}$) & $0,3631$ & $0,3837$ & $39,5893$ \\
+        $\theta_2$ ($E_{A,\text{LV}}$) & Elastância ativa do VE ($\text{mmHg/mL}$) & $0,2261$ & $0,2159$ & $1,1205$ \\
+        $\theta_3$ ($T_{C,\text{LV}}$) & Duração da contração do VE ($\text{s}$) & $0,1286$ & $0,1715$ & $0,1737$ \\
+        $\theta_4$ ($T_{R,\text{LV}}$) & Duração do relaxamento do VE ($\text{s}$) & $0,0634$ & $0,1040$ & $0,2400$ \\
+        $\theta_5$ ($R_{\text{AR,SYS}}$) & Resistência arterial sistêmica ($\text{mmHg}\cdot\text{s/mL}$) & $0,0756$ & $0,0669$ & $0,6494$ \\
+        \hline
+    \end{tabular}%
+    }
+\end{table}
+
+Após a otimização exclusiva desse subconjunto de cinco parâmetros via Evolução Diferencial --- mantendo os demais $39$ parâmetros biofísicos e as condições iniciais do sistema constantes em relação à formulação original de Regazzoni --- obteve-se um erro quadrático médio (MSE) de aproximadamente $17,21\text{ mL}^2$ (correspondente a um erro raiz quadrático médio $\text{RMSE} = 4,1482\text{ mL}$ e norma $\|\mathbf{e}\|_2 = 32,1321\text{ mL}$).
+
+Como as condições iniciais de pressão e volume nos compartimentos são mantidas fixas nos valores padrão de Regazzoni enquanto os parâmetros do paciente são alterados, o modelo exibe uma alta variação transiente ao longo dos primeiros ciclos cardíacos até redistribuir os volumes pelo circuito fechado, conforme observado na \linkref{fig:ajuste_paciente}{Figura}. Por esse motivo, tanto o cálculo do erro durante a otimização quanto a análise final de aderência são realizados estritamente sobre o \textbf{$10^\circ$ batimento}, garantindo que a comparação com os dados clínicos ocorra já no regime permanente periódico.
+
+\subsection{Tempo de Análise de Sobol e Calibração}
+
+Por fim, contabilizou-se o custo computacional em tempo de relógio (\textit{wall-clock time}) das etapas estatística e de otimização executadas sobre o simulador acelerado por Numba. Para avaliar a estabilidade e a reprodutibilidade do desempenho, o fluxo completo do \textbf{Paciente A} --- composto pela análise de sensibilidade de Sobol seguida pela calibração híbrida via Evolução Diferencial com refinamento local por \textit{Trust Region Reflective} ($\text{DE + TRF}$) --- foi executado $100$ vezes consecutivas. A \linkref{tab:tempo_pipeline}{Tabela} resume o número de avaliações do modelo por paciente e os tempos mínimo, máximo, médio e total registrados em cada etapa.
+
+\begin{table}[h]
+    \centering
+    \caption{Custo computacional em $100$ execuções completas da análise de sensibilidade e da calibração para o Paciente A.}
+    \label{tab:tempo_pipeline}
+    \renewcommand{\arraystretch}{1.2}
+    \resizebox{\columnwidth}{!}{%
+    \begin{tabular}{lcccc}
+        \hline
+        \textbf{Etapa do \textit{Pipeline}} & \textbf{Avaliações} & \textbf{Mín. / Máx. (s)} & \textbf{Médio (s)} & \textbf{Total (s)} \\
+        \hline
+        Análise de Sobol & $11\,776$ & $8,8103$ / $11,7980$ & $9,1062$ & $910,6181$ \\
+        Calibração ($\text{DE + TRF}$) & $\approx 7\times 10^{3}$ & $8,8399$ / $11,3758$ & $9,2870$ & $928,7050$ \\
+        \hline
+        \textbf{Total (Sobol + Calib.)} & $\mathbf{\approx 1,88\times 10^{4}}$ & $\mathbf{17,7571}$ / $\mathbf{21,7681}$ & $\mathbf{18,3932}$ & $\mathbf{1839,3231}$ \\
+        \hline
+    \end{tabular}%
+    }
+\end{table}
+
+Os resultados demonstram a viabilidade prática e a estabilidade temporal do fluxo proposto: a análise de sensibilidade global de Sobol --- conduzida com $N = 256$ amostras base sobre os $44$ parâmetros biofísicos do circuito, totalizando $11\,776$ simulações de $10$ batimentos --- é concluída em média em $9,1062\text{ s}$ (variando entre $8,8103\text{ s}$ e $11,7980\text{ s}$, com $910,6181\text{ s}$ acumulados nas $100$ repetições). Na sequência, a calibração híbrida ($\text{DE + TRF}$) sobre os cinco parâmetros mais influentes realiza cerca de $7\times 10^{3}$ avaliações do modelo em média em $9,2870\text{ s}$ (entre $8,8399\text{ s}$ e $11,3758\text{ s}$, totalizando $928,7050\text{ s}$).
+
+Somadas ambas as etapas, o \textit{pipeline} completo executa cerca de $1,88\times 10^{4}$ integrações do sistema hemodinâmico e entrega o modelo personalizado para um paciente em apenas $18,3932\text{ s}$ em média (totalizando $1839,3231\text{ s}$ nas $100$ execuções). A título de comparação, na implementação original não otimizada ($9,1263\text{ s}$ por simulação, conforme a \linkref{tab:tempo_numba}{Tabela}), esse mesmo volume de avaliações exigiria mais de $47\text{ horas}$ de processamento por paciente, tornando a abordagem inviável sem a aceleração via Numba.
+
+% ==============================================================================
+% REFERÊNCIAS
+% ==============================================================================
+
+\bibliographystyle{plain}
+\bibliography{referencias}
+
+% ==============================================================================
+% APÊNDICE DE FIGURAS (AO FINAL DO DOCUMENTO EM 1 COLUNA)
+% ==============================================================================
+\clearpage
+\onecolumn
+
+\begin{figure}[htbp]
+    \centering
+    \begin{minipage}[t]{0.48\textwidth}
+        \centering
+        \includegraphics[width=\linewidth]{imagens/regazzoni_pressao_la.png}
+        \caption{Evolução temporal da pressão atrial esquerda ($p_{\text{LA}}$) simulada pelo modelo de Regazzoni.}
+        \label{fig:regazzoni_pla}
+    \end{minipage}
+    \hfill
+    \begin{minipage}[t]{0.48\textwidth}
+        \centering
+        \includegraphics[width=\linewidth]{imagens/regazzoni_pressoes_lv_arsys.png}
+        \caption{Evolução temporal das pressões ventricular esquerda ($p_{\text{LV}}$) e arterial sistêmica ($p_{\text{AR,SYS}}$) no modelo de Regazzoni.}
+        \label{fig:regazzoni_plv_parsys}
+    \end{minipage}
+
+    \vspace{0.35cm}
+
+    \begin{minipage}[t]{0.48\textwidth}
+        \centering
+        \includegraphics[width=0.76\linewidth]{imagens/regazzoni_pv_loop.png}
+        \caption{Laço pressão-volume (PV \textit{loop}) do ventrículo esquerdo simulado pelo modelo de Regazzoni, com destaque para o último batimento em regime permanente.}
+        \label{fig:regazzoni_pv}
+    \end{minipage}
+    \hfill
+    \begin{minipage}[t]{0.48\textwidth}
+        \centering
+        \includegraphics[width=\linewidth]{imagens/regazzoni_volumes_lv_la.png}
+        \caption{Evolução temporal dos volumes ventricular esquerdo ($V_{\text{LV}}$) e atrial esquerdo ($V_{\text{LA}}$) no modelo de Regazzoni.}
+        \label{fig:regazzoni_vlv_vla}
+    \end{minipage}
+\end{figure}
+
+\begin{figure}[htbp]
+    \centering
+    \begin{minipage}{\textwidth}
+        \centering
+        \includegraphics[width=0.72\textwidth]{imagens/sinais_regazzoni_reestruturado.png}
+        \caption{Comparação temporal das pressões ($p_{\text{LV}}$, $p_{\text{LA}}$, $p_{\text{AR,SYS}}$) e volumes ($V_{\text{LV}}$, $V_{\text{LA}}$) ao longo de $10$ batimentos entre o modelo original e o reestruturado.}
+        \label{fig:fidelidade_sinais}
+    \end{minipage}
+
+    \vspace{0.4cm}
+
+    \begin{minipage}{\textwidth}
+        \centering
+        \includegraphics[width=0.80\textwidth]{imagens/pv_loops_regazzoni_reestruturado.png}
+        \caption{Sobreposição dos laços pressão-volume (PV \textit{loops}) nos $10$ batimentos (esquerda) e no último batimento estabilizado (direita).}
+        \label{fig:fidelidade_pv}
+    \end{minipage}
+\end{figure}
+
+\begin{figure}[htbp]
+    \centering
+    \begin{minipage}{\textwidth}
+        \centering
+        \includegraphics[width=0.72\textwidth]{imagens/volume_tempo_paciente_A.png}
+        \caption{Curva completa bruta do volume ventricular esquerdo coletada do Paciente A ($V_{\text{LV}}^{\text{pac}}$), destacando os valores extremos ($\text{EDV}$ e $\text{ESV}$) e as oscilações nas extremidades antes do recorte.}
+        \label{fig:curva_bruta_paciente}
+    \end{minipage}
+
+    \vspace{0.4cm}
+
+    \begin{minipage}{\textwidth}
+        \centering
+        \includegraphics[width=0.72\textwidth]{imagens/ajuste_otimizado_paciente_A.png}
+        \caption{Evolução da simulação calibrada ($V_{\text{LV}}^{\text{sim}}$) ao longo de $10$ batimentos, evidenciando o transiente inicial decorrente das condições iniciais fixas de Regazzoni e a sobreposição com os dados recortados do Paciente A no $10^\circ$ batimento em regime permanente.}
+        \label{fig:ajuste_paciente}
+    \end{minipage}
+\end{figure}
+
+\end{document}
