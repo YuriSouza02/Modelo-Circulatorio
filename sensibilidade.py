@@ -20,10 +20,14 @@ from codigo.sensi_solver import (
     integrar_completo_rk4,
 )
 
+# ==============================================================================
+# PARÂMETROS DO BENCHMARK
+# ==============================================================================
+PACIENTE_BENCHMARK = "A"   # ID do paciente alvo
+NUM_REPETICOES = 100         # Quantidade X de vezes que Sobol + Calibração serão executados
+# ==============================================================================
+
 ROOT = Path(__file__).resolve().parent
-
-PACIENTES: list[str] | None = ["C", "A"]  # Lista de IDs (ex.: ["A", "B"]) ou None para todos em data/
-
 DATA_DIR = ROOT / "data"
 RES_DIR = ROOT / "resultados"
 
@@ -32,11 +36,10 @@ CORTE_FIM_DADOS = 0.2      # Fração descartada no fim da medição (0.20 = 20%
 
 NUM_BEATS = 10             # Ciclos cardíacos simulados para atingir regime estacionário
 DT = 0.001                 # Passo de integração RK4 [s]
-SEED = 42                  # Semente para reprodutibilidade (DE e Sobol)
+SEED = 42                  # Semente base para reprodutibilidade (DE e Sobol)
 LIMIAR_VARIACAO_PCT = 5.0  # Variação percentual absoluta mínima (|Δ%|) exibida no gráfico
 
-NUM_PARAMS_SOBOL = 5      # Quantidade X de parâmetros mais influentes selecionados para o ajuste
-FORCAR_SOBOL = False       # True força reexecução do Sobol mesmo sem mudança no nº de parâmetros
+NUM_PARAMS_SOBOL = 5       # Quantidade de parâmetros mais influentes selecionados para o ajuste
 
 PESO_PLATOS = 3.5          # Peso extra (formato em U) nos platôs superior e inferior (0 = desativado)
 EXPOENTE_PLATOS = 2.0      # Curvatura do peso em U (2 = quadrático, 4 = mais focado nas pontas)
@@ -72,7 +75,7 @@ CONFIG_DE: dict[str, Any] = {
     "updating": "deferred",
     "vectorized": True,
     "polish": False,
-    "disp": True,
+    "disp": False,  # Silencia saída iterativa da DE durante o benchmark
 }
 CONFIG_TRF: dict[str, Any] = {
     "method": "trf",
@@ -183,10 +186,8 @@ def executar_sobol(
     hr: float,
     t_shift_base: float,
     vol_scale_base: float,
+    seed: int = SEED,
 ) -> tuple[list[str], dict[str, Any]]:
-    print(
-        f"\n1. Análise de Sobol (+-{VAR_SOBOL * 100:.0f}%, N={N_SOBOL}) sobre o erro..."
-    )
     idx_sobol = obter_indices_candidatos_sobol()
     nomes_sobol = [NAMES[i] for i in idx_sobol]
     x_base = x_base_full[idx_sobol]
@@ -199,12 +200,11 @@ def executar_sobol(
         ).tolist(),
     }
     amostras = np.ascontiguousarray(
-        sobol_sample.sample(problem, N_SOBOL, calc_second_order=False, seed=SEED),
+        sobol_sample.sample(problem, N_SOBOL, calc_second_order=False, seed=seed),
         dtype=np.float64,
     )
     param_values = montar_matriz_sobol_jit(x_base_full, amostras, idx_sobol)
 
-    t1 = time.perf_counter()
     Y = avaliar_lote_sobol_rk4(
         param_values,
         IC_DEFAULT_VEC,
@@ -219,9 +219,6 @@ def executar_sobol(
         PESO_EXTREMOS,
     )
     n_nans = int(np.isnan(Y).sum())
-    print(
-        f"  {len(Y)} simulações em {time.perf_counter() - t1:.2f}s | Divergências: {n_nans}"
-    )
     if n_nans == len(Y):
         raise RuntimeError("Todas as simulações de Sobol divergiram numericamente.")
     if n_nans > 0:
@@ -232,69 +229,18 @@ def executar_sobol(
         Y,
         print_to_console=False,
         calc_second_order=False,
-        seed=SEED,
+        seed=seed,
     )
 
 
-# Executa Sobol apenas se o número de parâmetros do paciente mudou ou se forçado.
-def obter_sensibilidade_sobol(
-    nome: str, tp: np.ndarray, vp: np.ndarray, pesos_vp: np.ndarray, hr: float
-) -> tuple[list[str], dict[str, Any], list[str]]:
-    if NUM_PARAMS_SOBOL < 1:
-        raise ValueError("NUM_PARAMS_SOBOL deve ser maior ou igual a 1.")
-
-    idx_candidatos = obter_indices_candidatos_sobol()
-    qtd_alvo = min(NUM_PARAMS_SOBOL, len(idx_candidatos))
-    arq_json = RES_DIR / f"calibracao_paciente_{nome}.json"
-    arq_csv = RES_DIR / f"sobol_paciente_{nome}.csv"
-
-    recalcular = FORCAR_SOBOL or not (arq_json.is_file() and arq_csv.is_file())
-    motivo = "FORCAR_SOBOL=True" if FORCAR_SOBOL else "resultados anteriores ausentes"
-
-    if not recalcular:
-        resumo = json.loads(arq_json.read_text(encoding="utf-8"))
-        qtd_salva = resumo.get("num_parametros_sobol")
-        lista_salva = resumo.get("parametros_mais_influentes")
-        nomes_salvos, si_salvo = carregar_sobol_csv(arq_csv)
-        if (
-            qtd_salva != qtd_alvo
-            or not isinstance(lista_salva, list)
-            or len(lista_salva) != qtd_alvo
-            or len(nomes_salvos) != len(idx_candidatos)
-        ):
-            recalcular = True
-            motivo = f"número de parâmetros alterado ({qtd_salva} -> {qtd_alvo})"
-        else:
-            print(
-                f"\n1. Análise de Sobol reaproveitada de {arq_csv.name} (X={qtd_alvo} inalterado)."
-            )
-            nomes_sobol, Si = nomes_salvos, si_salvo
-
-    if recalcular:
-        print(f"\n[Sobol] Executando nova análise ({motivo})...")
-        nomes_sobol, Si = executar_sobol(
-            VALS_DEFAULT, tp, vp, pesos_vp, hr, T_SHIFT_INICIAL, VOL_SCALE_INICIAL
-        )
-
-    top_indices = np.argsort(Si["ST"])[::-1][:qtd_alvo]
-    parametros_mais_influentes = [nomes_sobol[idx] for idx in top_indices]
-
-    print(f"\n=== TOP {qtd_alvo} PARÂMETROS MAIS INFLUENTES SOBRE O ERRO ===")
-    for pos, idx in enumerate(top_indices, start=1):
-        print(
-            f"{pos:<3} {nomes_sobol[idx]:<28} S1={Si['S1'][idx]:>7.4f} | ST={Si['ST'][idx]:>7.4f}"
-        )
-
-    return nomes_sobol, Si, parametros_mais_influentes
-
-
-# Ajusta a curva V_LV priorizando os platôs com todos os X parâmetros do Sobol.
+# Ajusta a curva V_LV priorizando os platôs com todos os parâmetros selecionados do Sobol.
 def calibrar_paciente(
     tp: np.ndarray,
     vp: np.ndarray,
     pesos_vp: np.ndarray,
     hr: float,
     parametros_selecionados: list[str],
+    seed: int = SEED,
 ) -> tuple[np.ndarray, float, float, float, float]:
     idx_ativos = np.array(
         [NAME_TO_IDX[n] for n in parametros_selecionados], dtype=np.int64
@@ -314,26 +260,6 @@ def calibrar_paciente(
         dtype=np.float64,
     )
 
-    # Aquecimento JIT (solver RK4 + Numba)
-    avaliar_lote_de_rk4(
-        x0[:, None],
-        VALS_DEFAULT,
-        idx_ativos,
-        IC_DEFAULT_VEC,
-        tp,
-        vp,
-        hr,
-        NUM_BEATS,
-        DT,
-        pesos_vp,
-        PESO_EXTREMOS,
-    )
-    montar_vetor_completo_jit(x0, VALS_DEFAULT, idx_ativos)
-
-    print(
-        f"\n2A. Ajuste Global (Evolução Diferencial) com {len(parametros_selecionados)} parâmetros do Sobol..."
-    )
-    t0 = time.perf_counter()
     res_de = differential_evolution(
         lambda pop: avaliar_lote_de_rk4(
             np.ascontiguousarray(pop, dtype=np.float64),
@@ -350,15 +276,9 @@ def calibrar_paciente(
         ),
         bounds=bounds,
         x0=x0,
-        seed=SEED,
+        seed=seed,
         **CONFIG_DE,
     )
-    print(
-        f"DE concluída em {time.perf_counter() - t0:.2f}s | Custo Ponderado = {res_de.fun:.4f}"
-    )
-
-    print("\n2B. Refinamento Local (Trust Region Reflective)...")
-    t_ref = time.perf_counter()
 
     def residuos_local(x_otim: np.ndarray) -> np.ndarray:
         x_full, t_shift, vol_scale = montar_vetor_completo_jit(
@@ -411,29 +331,10 @@ def calibrar_paciente(
     erro_opt = float(np.linalg.norm(res_puro))
     rmse_opt = erro_opt / np.sqrt(len(vp))
 
-    print(
-        f"Refinamento em {time.perf_counter() - t_ref:.2f}s | L2 real: {erro_opt:.4f} | RMSE: {rmse_opt:.2f} mL"
-    )
-    print(
-        f"Fase ótima (t_shift): {t_shift_opt:.3f} | Escala volêmica: {vol_scale_opt:.3f}x"
-    )
     return x_opt_full, t_shift_opt, vol_scale_opt, erro_opt, rmse_opt
 
 
-# Carrega ranking e índices de Sobol previamente salvos em CSV.
-def carregar_sobol_csv(arq_csv: Path) -> tuple[list[str], dict[str, np.ndarray]]:
-    with open(arq_csv, "r", encoding="utf-8") as f:
-        rows = list(csv.DictReader(f))
-    return (
-        [r["parametro"] for r in rows],
-        {
-            k: np.array([float(r[k]) for r in rows], dtype=np.float64)
-            for k in ("S1", "S1_conf", "ST", "ST_conf")
-        },
-    )
-
-
-# Exporta parâmetros calibrados, top X influentes em JSON e ranking de Sobol em CSV.
+# Exporta parâmetros calibrados, top influentes em JSON e ranking de Sobol em CSV.
 def salvar_resultados(
     nome: str,
     arquivo_dados: str,
@@ -505,8 +406,63 @@ def salvar_resultados(
     return arq_json, arq_csv
 
 
-# Executa Sobol, calibração com os X parâmetros mais influentes, exportação e gráficos.
-def processar_paciente(caminho: Path) -> None:
+# Aquecimento único do Numba JIT antes de iniciar o cronômetro do benchmark.
+def aquecer_jit(tp: np.ndarray, vp: np.ndarray, pesos_vp: np.ndarray, hr: float) -> None:
+    idx_sobol = obter_indices_candidatos_sobol()
+    amostra_dummy = np.tile(VALS_DEFAULT[idx_sobol], (2, 1))
+    matriz_dummy = montar_matriz_sobol_jit(VALS_DEFAULT, amostra_dummy, idx_sobol)
+    avaliar_lote_sobol_rk4(
+        matriz_dummy,
+        IC_DEFAULT_VEC,
+        tp,
+        vp,
+        hr,
+        T_SHIFT_INICIAL,
+        VOL_SCALE_INICIAL,
+        NUM_BEATS,
+        DT,
+        pesos_vp,
+        PESO_EXTREMOS,
+    )
+
+    idx_ativos = idx_sobol[: min(NUM_PARAMS_SOBOL, len(idx_sobol))]
+    x0 = np.array(
+        [VALS_DEFAULT[i] for i in idx_ativos] + [T_SHIFT_INICIAL, VOL_SCALE_INICIAL],
+        dtype=np.float64,
+    )
+    montar_vetor_completo_jit(x0, VALS_DEFAULT, idx_ativos)
+    avaliar_lote_de_rk4(
+        x0[:, None],
+        VALS_DEFAULT,
+        idx_ativos,
+        IC_DEFAULT_VEC,
+        tp,
+        vp,
+        hr,
+        NUM_BEATS,
+        DT,
+        pesos_vp,
+        PESO_EXTREMOS,
+    )
+    calcular_residuos_rk4(
+        VALS_DEFAULT,
+        IC_DEFAULT_VEC,
+        tp,
+        vp,
+        hr,
+        T_SHIFT_INICIAL,
+        VOL_SCALE_INICIAL,
+        NUM_BEATS,
+        DT,
+        pesos_vp,
+        PESO_EXTREMOS,
+    )
+
+
+# Executa o benchmark de Sobol e Calibração X vezes para o paciente especificado.
+def benchmark_paciente(caminho: Path, num_repeticoes: int) -> None:
+    if num_repeticoes < 1:
+        raise ValueError("NUM_REPETICOES deve ser maior ou igual a 1.")
     if not caminho.is_file():
         raise FileNotFoundError(f"Arquivo não encontrado: {caminho}")
 
@@ -516,27 +472,110 @@ def processar_paciente(caminho: Path) -> None:
 
     tp_bruto = np.array(dados["volume_t"], dtype=np.float64)
     vp_bruto = np.array(dados["volume"], dtype=np.float64)
-    tp, vp, i0, i1 = filtrar_dados_paciente(
+    tp, vp, _, _ = filtrar_dados_paciente(
         tp_bruto, vp_bruto, CORTE_INICIO_DADOS, CORTE_FIM_DADOS
     )
     pesos_vp = calcular_pesos_platos(vp, PESO_PLATOS, EXPOENTE_PLATOS)
     hr = 1.0 / float(dados["tCycle"])
 
-    print(
-        f"\n=== PACIENTE {nome} | HR: {hr:.3f} Hz ({hr * 60:.1f} bpm) | Pontos: {len(tp)}/{len(tp_bruto)} (cortes: {i0} ini, {len(tp_bruto) - i1} fim) ==="
-    )
+    idx_candidatos = obter_indices_candidatos_sobol()
+    qtd_alvo = min(NUM_PARAMS_SOBOL, len(idx_candidatos))
 
-    nomes_sobol, Si, parametros_mais_influentes = obter_sensibilidade_sobol(
-        nome, tp, vp, pesos_vp, hr
-    )
-    x_opt, t_shift, vol_scale, erro, rmse = calibrar_paciente(
-        tp, vp, pesos_vp, hr, parametros_mais_influentes
-    )
+    print(f"Aquecendo compilação JIT (Numba) para o Paciente {nome}...")
+    aquecer_jit(tp, vp, pesos_vp, hr)
+
+    tempos_sobol: list[float] = []
+    tempos_calib: list[float] = []
+    tempos_total: list[float] = []
+
+    ultimo_resultado = None
+
+    print(f"Iniciando benchmark ({num_repeticoes} repetições) - Paciente {nome}:\n")
+    for rep in range(num_repeticoes):
+        seed_atual = SEED + rep
+
+        # 1. Cronometra Análise de Sobol
+        t0 = time.perf_counter()
+        nomes_sobol, Si = executar_sobol(
+            VALS_DEFAULT,
+            tp,
+            vp,
+            pesos_vp,
+            hr,
+            T_SHIFT_INICIAL,
+            VOL_SCALE_INICIAL,
+            seed=seed_atual,
+        )
+        t_sobol = time.perf_counter() - t0
+
+        top_indices = np.argsort(Si["ST"])[::-1][:qtd_alvo]
+        parametros_mais_influentes = [nomes_sobol[idx] for idx in top_indices]
+
+        # 2. Cronometra Calibração (DE + TRF)
+        t1 = time.perf_counter()
+        x_opt, t_shift, vol_scale, erro, rmse = calibrar_paciente(
+            tp,
+            vp,
+            pesos_vp,
+            hr,
+            parametros_mais_influentes,
+            seed=seed_atual,
+        )
+        t_calib = time.perf_counter() - t1
+
+        t_ciclo = t_sobol + t_calib
+        tempos_sobol.append(t_sobol)
+        tempos_calib.append(t_calib)
+        tempos_total.append(t_ciclo)
+
+        ultimo_resultado = (
+            nomes_sobol,
+            Si,
+            parametros_mais_influentes,
+            x_opt,
+            t_shift,
+            vol_scale,
+            erro,
+            rmse,
+        )
+        print(
+            f"  [{rep + 1:02d}/{num_repeticoes:02d}] "
+            f"Sobol: {t_sobol:6.2f} s | Calibração: {t_calib:6.2f} s | Total: {t_ciclo:6.2f} s"
+        )
+
+    # Relatório estatístico do benchmark
+    print(f"\n=== RESUMO DO BENCHMARK - PACIENTE {nome} ({num_repeticoes} EXECUÇÕES) ===")
+    print(f"{'Etapa':<24} | {'Mínimo (s)':<12} | {'Máximo (s)':<12} | {'Médio (s)':<12} | {'Total (s)':<12}")
+    print("-" * 82)
+    for etapa, lista_tempos in [
+        ("Análise de Sobol", tempos_sobol),
+        ("Calibração (DE + TRF)", tempos_calib),
+        ("Total (Sobol + Calib)", tempos_total),
+    ]:
+        arr = np.array(lista_tempos, dtype=np.float64)
+        print(
+            f"{etapa:<24} | "
+            f"{np.min(arr):<12.4f} | "
+            f"{np.max(arr):<12.4f} | "
+            f"{np.mean(arr):<12.4f} | "
+            f"{np.sum(arr):<12.4f}"
+        )
+
+    # Salva os resultados e gera os gráficos da última execução fora do tempo medido
+    (
+        nomes_sobol,
+        Si,
+        parametros_mais_influentes,
+        x_opt,
+        t_shift,
+        vol_scale,
+        erro,
+        rmse,
+    ) = ultimo_resultado
     t_mod, V_mod = integrar_completo_rk4(
         IC_DEFAULT_VEC * vol_scale, x_opt, hr, NUM_BEATS, DT
     )
-
-    arq_json, arq_csv = salvar_resultados(
+    salvar_resultados(
         nome,
         caminho.name,
         hr,
@@ -571,21 +610,12 @@ def processar_paciente(caminho: Path) -> None:
         corte_fim=CORTE_FIM_DADOS,
         n_sobol=N_SOBOL,
     )
-    print(f"Dados salvos: {arq_json.name} | {arq_csv.name}")
 
 
-# Localiza os arquivos de pacientes configurados e processa cada um.
 def main() -> None:
     RES_DIR.mkdir(parents=True, exist_ok=True)
-    arquivos = (
-        sorted(DATA_DIR.glob("paciente_*.json"))
-        if PACIENTES is None
-        else [DATA_DIR / f"paciente_{p}.json" for p in PACIENTES]
-    )
-    if not arquivos:
-        raise FileNotFoundError(f"Nenhum arquivo de paciente encontrado em {DATA_DIR}.")
-    for arq in arquivos:
-        processar_paciente(arq)
+    arquivo_paciente = DATA_DIR / f"paciente_{PACIENTE_BENCHMARK}.json"
+    benchmark_paciente(arquivo_paciente, NUM_REPETICOES)
 
 
 if __name__ == "__main__":
