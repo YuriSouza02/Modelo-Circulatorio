@@ -1,6 +1,7 @@
 import csv
 import json
 from pathlib import Path
+import sys
 from typing import Any
 
 import matplotlib
@@ -11,16 +12,14 @@ from matplotlib.patches import Patch
 import matplotlib.pyplot as plt
 import numpy as np
 
-try:
-    from .meuModelo import MeuModeloCardiovascular
-    from .plot_paciente import gerar_grafico_volume
-    from .sensi_solver import integrar_completo_rk4
-except ImportError:
-    from meuModelo import MeuModeloCardiovascular
-    from plot_paciente import gerar_grafico_volume
-    from sensi_solver import integrar_completo_rk4
-
 ROOT = Path(__file__).resolve().parent.parent
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+
+from codigo.meuModelo import MeuModeloCardiovascular
+from codigo.plot_Paciente import gerar_grafico_volume
+from codigo.sensi_solver import integrar_completo_rk4
+
 PACIENTES: list[str] | None = None  # Ex.: ["C"] ou None para plotar todos em resultados/
 
 DATA_DIR = ROOT / "data"
