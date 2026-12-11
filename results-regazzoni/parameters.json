@@ -68,6 +68,14 @@
       "C_VEN": 16.0,
       "L_AR": 0.0005,
       "L_VEN": 0.0005
+    },
+    "external": {
+      "start_withdrawal": 0.0,
+      "end_withdrawal": 0.0,
+      "start_infusion": 0.0,
+      "end_infusion": 0.0,
+      "flow_withdrawal": 0.0,
+      "flow_infusion": 0.0
     }
   }
 }
